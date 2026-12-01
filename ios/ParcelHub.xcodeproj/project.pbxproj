@@ -5,6 +5,37 @@
 	};
 	"objectVersion" = 56;
 	"objects" = {
+		"B16260000000000000000001" = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = "B16260000000000000000007";
+			buildPhases = ("B16260000000000000000005",);
+			buildRules = ();
+			dependencies = ("B16260000000000000000008",);
+			name = ParcelHubUITests;
+			productName = ParcelHubUITests;
+			productReference = "B16260000000000000000002";
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		"B16260000000000000000002" = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = ParcelHubUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR;};
+		"B16260000000000000000003" = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../tests/TaobaoLoginUITests.swift"; sourceTree = SOURCE_ROOT;};
+		"B16260000000000000000004" = {isa = PBXBuildFile; fileRef = "B16260000000000000000003";};
+		"B16260000000000000000005" = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ("B16260000000000000000004",); runOnlyForDeploymentPostprocessing = 0;};
+		"B16260000000000000000006" = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.ParcelHub.UITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = ParcelHub;
+			};
+			name = Debug;
+		};
+		"B16260000000000000000007" = {isa = XCConfigurationList; buildConfigurations = ("B16260000000000000000006",); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug;};
+		"B16260000000000000000008" = {isa = PBXTargetDependency; target = "34A04005BCAF206EEC990BD9"; targetProxy = "B16260000000000000000009";};
+		"B16260000000000000000009" = {isa = PBXContainerItemProxy; containerPortal = "244210E48437B6556980A702"; proxyType = 1; remoteGlobalIDString = "34A04005BCAF206EEC990BD9"; remoteInfo = ParcelHub;};
         "AA0713000000000000000001" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "sourcecode.swift"; "path" = "ExperienceViews.swift"; "sourceTree" = "<group>"; };
         "BB0713000000000000000001" = { "isa" = "PBXBuildFile"; "fileRef" = "AA0713000000000000000001"; };
         "AA0790000000000000000001" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "sourcecode.javascript"; "path" = "../shared/taobao-refresh.js"; "sourceTree" = "SOURCE_ROOT"; };
@@ -164,6 +195,7 @@
 			"isa" = "PBXGroup";
 			"children" = (
 				"A8792157CB4F27FB949C035F",
+				"B16260000000000000000002",
 			);
 			"name" = "Products";
 			"sourceTree" = "<group>";
@@ -178,6 +210,7 @@
 				"74A4CB3DF439EB822886AB0F",
 				"AA0700000000000000000003",
 				"8A1840DFB6CE408A81ABF422",
+				"B16260000000000000000003",
 				"6F7199ED7B63CDA338A0FB82",
 			);
 			"sourceTree" = "<group>";
@@ -268,8 +301,8 @@
 				"INFOPLIST_FILE" = "ParcelHub/Info.plist";
 				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
 				"TARGETED_DEVICE_FAMILY" = "1,2";
-				"MARKETING_VERSION" = "0.7.15";
-				"CURRENT_PROJECT_VERSION" = "22";
+				"MARKETING_VERSION" = "0.7.16";
+				"CURRENT_PROJECT_VERSION" = "23";
 				"SWIFT_EMIT_LOC_STRINGS" = "YES";
 				"SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
 				"LD_RUNPATH_SEARCH_PATHS" = (
@@ -288,8 +321,8 @@
 				"INFOPLIST_FILE" = "ParcelHub/Info.plist";
 				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
 				"TARGETED_DEVICE_FAMILY" = "1,2";
-				"MARKETING_VERSION" = "0.7.15";
-				"CURRENT_PROJECT_VERSION" = "22";
+				"MARKETING_VERSION" = "0.7.16";
+				"CURRENT_PROJECT_VERSION" = "23";
 				"SWIFT_EMIT_LOC_STRINGS" = "YES";
 				"SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
 				"LD_RUNPATH_SEARCH_PATHS" = (
@@ -350,6 +383,7 @@
 			"projectDirPath" = "";
 			"projectRoot" = "";
 			"targets" = (
+				"B16260000000000000000001",
 				"34A04005BCAF206EEC990BD9",
 			);
 		};

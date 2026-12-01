@@ -7,6 +7,21 @@ permissions:
   contents: read
 
 jobs:
+  login-ui:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test Taobao login controls with the iPhone software keyboard
+        run: |
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
+          xcodebuild -project ios/ParcelHub.xcodeproj -scheme ParcelHub -configuration Debug \
+            -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' -parallel-testing-enabled NO \
+            -only-testing:ParcelHubUITests/TaobaoLoginUITests test
+
   build:
     runs-on: macos-15
     timeout-minutes: 20

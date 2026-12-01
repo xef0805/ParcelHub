@@ -328,7 +328,7 @@ struct PackagesView: View {
                 })
             }
             .fullScreenCover(item: $selectedProvider) { PickupEntryView(provider: $0, initialError: launchError) }
-            .fullScreenCover(isPresented: $showingOfficialLogin) { OfficialPickupView(initialPage: 0) }
+            .fullScreenCover(isPresented: $showingOfficialLogin) { OfficialPickupView(initialPage: 0, startsWithLogin: true) }
             .sheet(item: $editingStation) { StationEditorView(station: $0.id) }
             .sheet(item: $batchStation) { BatchCollectionView(station: $0.id) }
         }
@@ -800,6 +800,7 @@ struct SettingsRowLabel: View {
 struct SettingsView: View {
     @EnvironmentObject private var store: ParcelStore
     @EnvironmentObject private var clipboard: ClipboardImportController
+    @EnvironmentObject private var sync: OfficialSyncController
     @AppStorage("parcelhub.appearance.v1") private var appearance = "system"
     @AppStorage("parcelhub.language.v1") private var language = "zh-Hans"
     @State private var officialLogin = false
@@ -828,6 +829,7 @@ struct SettingsView: View {
                 Toggle(isOn: $clipboard.enabled) { SettingsRowLabel("剪贴板智能识别", symbol: "doc.on.clipboard", color: .orange) }
                     .tint(.green)
                 Button { officialLogin = true } label: { SettingsRowLabel("淘宝登录与官方清单", symbol: "person.crop.circle", color: .orange) }
+                    .accessibilityIdentifier("settingsTaobao")
             } header: { Text("自动检查") } footer: { Text("自动刷新仅支持淘宝，剪贴板导入需确认。") }
             Section("身份码") {
                 NavigationLink { StationCredentialSettingsView() } label: { SettingsRowLabel("地点身份码绑定", symbol: "barcode.viewfinder", color: .purple) }
@@ -838,9 +840,9 @@ struct SettingsView: View {
                 Toggle(isOn: $privacyShield) { SettingsRowLabel("后台隐私遮罩", symbol: "eye.slash", color: .purple) }.tint(.green)
                 NavigationLink { LocalDataSettingsView() } label: { SettingsRowLabel("短信与本地记录", symbol: "message.fill", color: .green) }
             } header: { Text("数据与隐私") } footer: { Text("后台遮罩隐藏多任务预览中的包裹和短信。记录仅保存在本机。") }
-            Section("关于涂涂取件") { Text("版本 0.7.15 · 本地开发版").foregroundStyle(.secondary) }
+            Section("关于涂涂取件") { Text("版本 0.7.16 · 本地开发版").foregroundStyle(.secondary) }
         }.listStyle(.insetGrouped).navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
-            .fullScreenCover(isPresented: $officialLogin) { OfficialPickupView(initialPage: 0) }
+            .fullScreenCover(isPresented: $officialLogin) { OfficialPickupView(initialPage: 0, startsWithLogin: sync.needsLogin) }
     }
 }
 
@@ -966,6 +968,8 @@ final class OfficialPickupSession: NSObject, ObservableObject, WKNavigationDeleg
     @Published private(set) var authenticationDestination: URL?
     @Published private(set) var isShowingLoginPage = false
     var preservesLoginForm: Bool { isShowingLoginPage || authenticationDestination != nil }
+    var preservesWebInput: Bool { preservesLoginForm || hasUsedWebKeyboard }
+    private var hasUsedWebKeyboard = false
     private var pendingPage = false
     private var generation = 0
     private var readAttempt = 0
@@ -1012,6 +1016,7 @@ final class OfficialPickupSession: NSObject, ObservableObject, WKNavigationDeleg
         emptyConfirmation.reset()
         authenticationDestination = nil
         isShowingLoginPage = false
+        hasUsedWebKeyboard = false
         webView.stopLoading()
         readResult = nil
         isLoading = false
@@ -1022,6 +1027,7 @@ final class OfficialPickupSession: NSObject, ObservableObject, WKNavigationDeleg
         emptyConfirmation.reset()
         authenticationDestination = nil
         isShowingLoginPage = OfficialAuthenticationFlow.isLoginPage(url)
+        hasUsedWebKeyboard = false
         loginLoadState = .loading
         loginViewportSamples.removeAll()
         pendingPage = url == Self.parcels
@@ -1031,11 +1037,26 @@ final class OfficialPickupSession: NSObject, ObservableObject, WKNavigationDeleg
         status = "正在加载官方页面…"
         isLoading = true
         hasError = false
+        #if DEBUG && targetEnvironment(simulator)
+        if pendingPage && ProcessInfo.processInfo.arguments.contains("--test-taobao-login-form") {
+            webView.loadHTMLString(Self.testLoginForm, baseURL: nil)
+            return
+        }
+        #endif
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         request.setValue("no-cache", forHTTPHeaderField: "Pragma")
         webView.load(request)
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private static let testLoginForm = """
+    <!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>body { padding: 20px; font: 18px system-ui; } input { display: block; margin: 12px 0; font-size: 20px; }</style>
+    <label>测试账号<input type="text" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"></label>
+    <label>测试密码<input type="password" autocomplete="off"></label>
+    """
+    #endif
 
     func reauthenticate(returningTo destination: URL) {
         guard let url = OfficialAuthenticationFlow.logoutURL(returningTo: destination) else { fail(.unavailable); return }
@@ -1050,13 +1071,7 @@ final class OfficialPickupSession: NSObject, ObservableObject, WKNavigationDeleg
         authenticationDestination = destination
     }
 
-    func restoreLoginDisplay(returningTo destination: URL) {
-        guard preservesLoginForm else { return }
-        if loginLoadState == .terminated || loginLoadState == .failed {
-            reopenSignIn(returningTo: destination)
-            return
-        }
-        webView.endEditing(true)
+    func restoreLoginDisplay() {
         let scrollView = webView.scrollView
         scrollView.setContentOffset(CGPoint(x: -scrollView.adjustedContentInset.left,
                                            y: -scrollView.adjustedContentInset.top), animated: false)
@@ -1064,40 +1079,62 @@ final class OfficialPickupSession: NSObject, ObservableObject, WKNavigationDeleg
         sampleLoginViewport("restore", reveal: true)
     }
 
-    // 只检查公开登录页的几何位置，不读输入内容、页面文字、Cookie 或网址参数。
+    private var loginPageKind: String {
+        guard let url = webView.url else { return "none" }
+        if OfficialAuthenticationFlow.isLoginPage(url) { return "login" }
+        if url.scheme == "https" && url.host == Self.parcels.host && url.path == Self.parcels.path { return "pickup" }
+        if url.scheme == "https" && url.host == Self.identity.host && url.path == Self.identity.path { return "identity" }
+        return "other"
+    }
+
+    // 仅检查官方页面或内嵌表单的几何位置，不读取输入内容、页面文字或凭证。
     private static let loginViewportProbe = """
     (reveal) => {
-        if (!['login.m.taobao.com', 'login.taobao.com'].includes(location.hostname)) return 'other_page';
+        const loginHost = ['login.m.taobao.com', 'login.taobao.com'].includes(location.hostname);
+        if (!loginHost && location.hostname !== 'pages-fast.m.taobao.com') return 'other_page';
         const viewport = window.visualViewport;
         if (!viewport || viewport.width <= 0 || viewport.height <= 0) return 'no_viewport';
         const selector = 'input:is([type=text], [type=tel], [type=password], [type=email], [type=number], :not([type]))';
-        const candidates = Array.from(document.querySelectorAll('#login ' + selector + ', #mini-login-body ' + selector)).filter(field => {
+        const active = document.activeElement;
+        const insideFrame = active?.tagName === 'IFRAME';
+        const candidates = Array.from(document.querySelectorAll('#login ' + selector + ', #mini-login-body ' + selector));
+        if (active && (insideFrame || active.matches(selector)) && !candidates.includes(active)) candidates.unshift(active);
+        const visibleFields = candidates.filter(field => {
             const style = getComputedStyle(field);
             const rect = field.getBoundingClientRect();
             return style.visibility === 'visible' && rect.width > 0 && rect.height > 0;
         });
-        if (!candidates.length) return 'no_form';
-        const focused = candidates.includes(document.activeElement) ? document.activeElement : null;
+        if (!visibleFields.length) return 'no_form';
+        const focused = visibleFields.includes(active) ? active : null;
         const isInViewport = field => {
             const rect = field.getBoundingClientRect();
             return rect.left < viewport.offsetLeft + viewport.width && rect.right > viewport.offsetLeft
                 && rect.top < viewport.offsetTop + viewport.height && rect.bottom > viewport.offsetTop;
         };
-        if (focused ? isInViewport(focused) : candidates.some(isInViewport)) return 'in_view';
-        if (reveal) (focused || candidates[0]).scrollIntoView({block: 'center', inline: 'nearest'});
-        return 'out_of_view';
+        if (focused ? isInViewport(focused) : visibleFields.some(isInViewport)) return insideFrame ? 'frame_in_view' : 'in_view';
+        if (reveal) (focused || visibleFields[0]).scrollIntoView({block: 'center', inline: 'nearest'});
+        return insideFrame ? 'frame_out_of_view' : 'out_of_view';
     }
     """
 
+    func recordWebKeyboard() {
+        // 这个全屏页面只有网页能接受文本输入。识别不到登录页时也保留表单。
+        if webView.window != nil { hasUsedWebKeyboard = true }
+    }
+
     func sampleLoginViewport(_ event: String, reveal: Bool) {
-        guard preservesLoginForm, OfficialAuthenticationFlow.isLoginPage(webView.url) else { return }
+        let kind = loginPageKind
         let currentGeneration = generation
         let height = Int(webView.bounds.height.rounded())
+        guard kind != "none" && kind != "other" else {
+            loginViewportSamples[event] = "not_sampled (page=\(kind), height=\(height))"
+            return
+        }
         let script = "(\(Self.loginViewportProbe))(\(reveal ? "true" : "false"))"
         webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { [weak self] result in
-            guard let self, self.generation == currentGeneration, self.preservesLoginForm else { return }
+            guard let self, self.generation == currentGeneration else { return }
             let state = (try? result.get()) as? String ?? "evaluation_failed"
-            self.loginViewportSamples[event] = "\(state) (height=\(height))"
+            self.loginViewportSamples[event] = "\(state) (page=\(kind), height=\(height))"
         }
     }
 
@@ -1106,7 +1143,8 @@ final class OfficialPickupSession: NSObject, ObservableObject, WKNavigationDeleg
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
         let samples = loginViewportSamples.keys.sorted().compactMap { key in loginViewportSamples[key].map { "\(key)=\($0)" } }
         let height = Int(webView.bounds.height.rounded())
-        let report = ["涂涂取件 \(version)/\(build)", "loginPage=\(loginLoadState.rawValue)", "webViewHeight=\(height)"] + samples
+        let report = ["涂涂取件 \(version)/\(build)", "load=\(loginLoadState.rawValue)", "page=\(loginPageKind)",
+                      "loginRecognized=\(preservesLoginForm)", "webViewHeight=\(height)"] + samples
         UIPasteboard.general.string = report.joined(separator: "\n")
     }
 
@@ -1264,7 +1302,7 @@ final class OfficialPickupSession: NSObject, ObservableObject, WKNavigationDeleg
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        let loginDestination = preservesLoginForm ? (authenticationDestination ?? (pendingPage ? Self.parcels : Self.identity)) : nil
+        let loginDestination = preservesWebInput ? (authenticationDestination ?? (pendingPage ? Self.parcels : Self.identity)) : nil
         stop()
         authenticationDestination = loginDestination
         loginLoadState = .terminated
@@ -1319,7 +1357,11 @@ struct OfficialPickupView: View {
     @State private var confirmingAuthentication = false
     @State private var copiedLoginDiagnostics = false
     @State private var refreshAfterBackground = false
-    init(initialPage: Int = 1) { _page = State(initialValue: initialPage) }
+    private let startsWithLogin: Bool
+    init(initialPage: Int = 1, startsWithLogin: Bool = false) {
+        _page = State(initialValue: initialPage)
+        self.startsWithLogin = startsWithLogin
+    }
     private var pageURL: URL { page == 1 ? OfficialPickupSession.identity : OfficialPickupSession.parcels }
     var body: some View {
         NavigationStack {
@@ -1340,21 +1382,19 @@ struct OfficialPickupView: View {
                     pickupControls
                 }
             }
-            // 登录时让 WebKit 处理键盘和输入框滚动，避免 SwiftUI 再压缩网页。
-            .ignoresSafeArea(session.preservesLoginForm ? .keyboard : [], edges: .bottom)
+            // 取件网页也可能内嵌登录框，因此所有官方网页都由 WebKit 处理键盘。
+            .ignoresSafeArea(.keyboard, edges: .bottom)
             .navigationTitle(page == 1 ? "淘宝身份码" : "淘宝待取记录").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("返回") { dismiss() } }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        if session.preservesLoginForm {
-                            Button("恢复登录页显示", systemImage: "viewfinder") { session.restoreLoginDisplay(returningTo: pageURL) }
-                            Button("重新打开登录页", systemImage: "arrow.clockwise") { session.reopenSignIn(returningTo: pageURL) }
-                            Button("复制登录页诊断", systemImage: "doc.on.doc") {
-                                session.copyLoginDisplayDiagnostics()
-                                copiedLoginDiagnostics = true
-                            }
+                        Button("恢复登录页显示", systemImage: "viewfinder") { session.restoreLoginDisplay() }
+                        Button("复制登录页诊断", systemImage: "doc.on.doc") {
+                            session.copyLoginDisplayDiagnostics()
+                            copiedLoginDiagnostics = true
                         }
+                        Button("重新打开登录页", systemImage: "arrow.clockwise") { openLogin() }
                         Button("刷新官方页面", systemImage: "arrow.clockwise") { session.load(pageURL) }
                             .disabled(session.preservesLoginForm)
                         Button("复制同步诊断", systemImage: "doc.on.doc") { session.copyDiagnostics() }
@@ -1363,6 +1403,8 @@ struct OfficialPickupView: View {
                         Link("在浏览器打开", destination: pageURL)
                         Text("内容由淘宝官方提供，身份码由官方刷新")
                     } label: { Image(systemName: "ellipsis.circle") }
+                        .accessibilityLabel("淘宝登录与官方清单")
+                        .accessibilityIdentifier("taobaoWebMenu")
                 }
             }
             .confirmationDialog("重新登录淘宝？", isPresented: $confirmingAuthentication, titleVisibility: .visible) {
@@ -1375,7 +1417,10 @@ struct OfficialPickupView: View {
                 Text("退出当前网页登录后重登，包裹和短信会保留。")
             }
             .alert("诊断已复制", isPresented: $copiedLoginDiagnostics) { Button("知道了", role: .cancel) { } }
-            .onAppear { session.load(pageURL) }
+            .onAppear {
+                if startsWithLogin { openLogin() }
+                else { session.load(pageURL) }
+            }
             .onDisappear {
                 session.stop()
                 if sync.isAuthenticating { sync.endAuthentication() }
@@ -1385,6 +1430,9 @@ struct OfficialPickupView: View {
             .onChange(of: session.preservesLoginForm) { _, isSigningIn in
                 if isSigningIn && !sync.isAuthenticating { sync.beginAuthentication() }
             }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                session.recordWebKeyboard()
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
                 session.sampleLoginViewport("keyboardShown", reveal: true)
             }
@@ -1392,13 +1440,13 @@ struct OfficialPickupView: View {
                 session.sampleLoginViewport("keyboardHidden", reveal: true)
             }
             .onChange(of: scenePhase) { _, phase in
-                let isSigningIn = session.preservesLoginForm || sync.isAuthenticating
+                let preserveCurrentPage = session.preservesWebInput || sync.isAuthenticating
                 if phase == .background {
-                    refreshAfterBackground = !isSigningIn
+                    refreshAfterBackground = !preserveCurrentPage
                     if refreshAfterBackground { session.stop() }
                 } else if phase == .active, refreshAfterBackground {
                     refreshAfterBackground = false
-                    if !isSigningIn { session.load(pageURL) }
+                    if !preserveCurrentPage { session.load(pageURL) }
                 }
             }
             .onChange(of: session.readResult) { _, result in
@@ -1414,6 +1462,11 @@ struct OfficialPickupView: View {
                 }
             }
         }
+    }
+
+    private func openLogin() {
+        if !sync.isAuthenticating { sync.beginAuthentication() }
+        session.reopenSignIn(returningTo: pageURL)
     }
 
     private var pickupControls: some View {
