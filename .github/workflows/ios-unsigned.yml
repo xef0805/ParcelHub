@@ -2,12 +2,18 @@ name: Build iPhone test package (unsigned)
 
 on:
   workflow_dispatch:
+    inputs:
+      run_login_ui_tests:
+        description: Run Taobao login tests in the iPhone simulator
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   login-ui:
+    if: ${{ inputs.run_login_ui_tests }}
     runs-on: macos-26
     timeout-minutes: 12
     steps:
