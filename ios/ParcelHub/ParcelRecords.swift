@@ -261,11 +261,15 @@ enum OfficialAuthenticationFlow {
     }
 
     /// 与淘宝页面公开 lib-login 的 generateUrl 使用相同的官方入口和 redirectURL 参数。
-    static func logoutURL(returningTo destination: URL) -> URL? {
+    static func loginURL(returningTo destination: URL) -> URL? {
         guard destination.scheme == "https", destination.host == "pages-fast.m.taobao.com" else { return nil }
         var login = URLComponents(string: "https://login.m.taobao.com/login.htm")!
         login.queryItems = [URLQueryItem(name: "redirectURL", value: destination.absoluteString)]
-        guard let loginURL = login.url else { return nil }
+        return login.url
+    }
+
+    static func logoutURL(returningTo destination: URL) -> URL? {
+        guard let loginURL = loginURL(returningTo: destination) else { return nil }
         var logout = URLComponents(string: "https://login.m.taobao.com/logout.htm")!
         logout.queryItems = [URLQueryItem(name: "redirectURL", value: loginURL.absoluteString)]
         return logout.url

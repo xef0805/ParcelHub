@@ -22,6 +22,8 @@ struct OfficialSnapshotTests {
         let login = URLComponents(string: loginValue)!
         precondition(login.host == "login.m.taobao.com" && login.path == "/login.htm")
         precondition(login.queryItems!.first { $0.name == "redirectURL" }!.value == destination.absoluteString)
+        precondition(OfficialAuthenticationFlow.loginURL(returningTo: destination) == login.url)
+        precondition(OfficialAuthenticationFlow.loginURL(returningTo: URL(string: "https://pages-fast.m.taobao.com.example.org/")!) == nil)
         precondition(OfficialAuthenticationFlow.isLoginPage(login.url))
         precondition(OfficialAuthenticationFlow.isLoginPage(logout))
         precondition(!OfficialAuthenticationFlow.isLoginPage(destination))
