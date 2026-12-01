@@ -839,7 +839,7 @@ struct SettingsView: View {
                 Toggle(isOn: $privacyShield) { SettingsRowLabel("后台隐私遮罩", symbol: "eye.slash", color: .purple) }.tint(.green)
                 NavigationLink { LocalDataSettingsView() } label: { SettingsRowLabel("短信与本地记录", symbol: "message.fill", color: .green) }
             } header: { Text("数据与隐私") } footer: { Text("后台遮罩隐藏多任务预览中的包裹和短信。记录仅保存在本机。") }
-            Section("关于涂涂取件") { Text("版本 0.7.16 · 本地开发版").foregroundStyle(.secondary) }
+            Section("关于涂涂取件") { Text("版本 0.7.17 · 本地开发版").foregroundStyle(.secondary) }
         }.listStyle(.insetGrouped).navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
             .fullScreenCover(isPresented: $officialLogin) { OfficialPickupView(initialPage: 0, startsWithLogin: sync.needsLogin) }
     }
@@ -1362,6 +1362,13 @@ struct OfficialPickupView: View {
         self.startsWithLogin = startsWithLogin
     }
     private var pageURL: URL { page == 1 ? OfficialPickupSession.identity : OfficialPickupSession.parcels }
+    private var showsPickupControls: Bool {
+        if session.preservesLoginForm {
+            return session.hasError && session.failure != nil && session.failure != .login
+        }
+        return page == 0 || session.hasError
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -1369,17 +1376,15 @@ struct OfficialPickupView: View {
                     Picker("官方页面", selection: $page) {
                         Text("待取记录").tag(0)
                         Text("身份码").tag(1)
-                    }.pickerStyle(.segmented).padding(12)
-                    if session.isLoading { ProgressView().frame(maxWidth: .infinity).padding(8) }
+                    }.pickerStyle(.segmented).padding(.horizontal, 12).padding(.vertical, 6)
+                    if page == 1 && session.isLoading { ProgressView().frame(maxWidth: .infinity).padding(8) }
                 }
                 OfficialPickupWebView(session: session)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .background(Palette.paper)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !session.preservesLoginForm || (session.hasError && session.failure != nil && session.failure != .login) {
-                    pickupControls
-                }
+                if showsPickupControls { pickupControls }
             }
             // 取件网页也可能内嵌登录框，因此所有官方网页都由 WebKit 处理键盘。
             .ignoresSafeArea(.keyboard, edges: .bottom)
@@ -1388,19 +1393,24 @@ struct OfficialPickupView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("返回") { dismiss() } }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        Button("恢复登录页显示", systemImage: "viewfinder") { session.restoreLoginDisplay() }
-                        Button("复制登录页诊断", systemImage: "doc.on.doc") {
-                            session.copyLoginDisplayDiagnostics()
-                            copiedLoginDiagnostics = true
+                        if page == 1 && !session.preservesLoginForm {
+                            Button("刷新官方页面", systemImage: "arrow.clockwise") { session.load(pageURL) }
+                                .disabled(session.isLoading)
                         }
-                        Button("重新打开登录页", systemImage: "arrow.clockwise") { openLogin() }
-                        Button("刷新官方页面", systemImage: "arrow.clockwise") { session.load(pageURL) }
-                            .disabled(session.preservesLoginForm)
-                        Button("复制同步诊断", systemImage: "doc.on.doc") { session.copyDiagnostics() }
-                            .disabled(page != 0 || session.isLoading || session.preservesLoginForm)
-                        Button("重新登录淘宝", systemImage: "person.crop.circle") { confirmingAuthentication = true }
+                        Button(session.preservesLoginForm ? LocalizedStringKey("重新打开登录页") : "重新登录淘宝",
+                               systemImage: "person.crop.circle") { openLogin() }
                         Link("在浏览器打开", destination: pageURL)
-                        Text("内容由淘宝官方提供，身份码由官方刷新")
+                        Menu("恢复与诊断", systemImage: "wrench.and.screwdriver") {
+                            Button("恢复登录页显示", systemImage: "viewfinder") { session.restoreLoginDisplay() }
+                            Button("复制登录页诊断", systemImage: "doc.on.doc") {
+                                session.copyLoginDisplayDiagnostics()
+                                copiedLoginDiagnostics = true
+                            }
+                            if page == 0 && !session.isLoading && !session.preservesLoginForm {
+                                Button("复制同步诊断", systemImage: "doc.on.doc") { session.copyDiagnostics() }
+                            }
+                            Button("退出并重新登录", role: .destructive) { confirmingAuthentication = true }
+                        }
                     } label: { Image(systemName: "ellipsis.circle") }
                         .accessibilityLabel("淘宝登录与官方清单")
                         .accessibilityIdentifier("taobaoWebMenu")
@@ -1469,29 +1479,39 @@ struct OfficialPickupView: View {
     }
 
     private var pickupControls: some View {
-        VStack(spacing: 10) {
-            if page == 0 && !session.preservesLoginForm {
-                Button { session.load(OfficialPickupSession.parcels) } label: {
-                    Label("读取当前待取件到涂涂取件", systemImage: "arrow.triangle.2.circlepath")
-                        .frame(maxWidth: .infinity).padding(.vertical, 6)
-                }.buttonStyle(.borderedProminent).disabled(session.isLoading)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                pickupStatus.fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 0)
+                pickupAction
             }
-            if session.hasError {
-                Button(session.preservesLoginForm ? "重新打开登录页" : "重试") {
-                    if session.preservesLoginForm { session.reopenSignIn(returningTo: pageURL) }
-                    else { session.load(pageURL) }
-                }.font(.subheadline.weight(.semibold))
-                if let failure = session.failure, [.login, .phoneFilter, .incomplete].contains(failure) {
-                    Button("重新登录淘宝") { confirmingAuthentication = true }
-                        .font(.subheadline.weight(.semibold))
-                }
+            VStack(alignment: .leading, spacing: 4) {
+                pickupStatus
+                pickupAction.frame(maxWidth: .infinity, alignment: .trailing)
             }
-            if page == 0 || session.hasError {
-                AppMessage(session.status).font(.caption)
-                    .foregroundStyle(session.hasError ? Color.orange : Color.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }.padding(page == 0 || session.hasError ? 14 : 0).background(.bar)
+        }.padding(.horizontal, 14).padding(.vertical, 4).background(.bar)
+    }
+
+    private var pickupStatus: some View {
+        AppMessage(session.status).font(.caption)
+            .foregroundStyle(session.hasError ? Color.orange : Color.secondary)
+    }
+
+    private var pickupActionTitle: LocalizedStringKey {
+        if session.preservesLoginForm { return "重新打开登录页" }
+        if page == 1 { return "重试" }
+        return session.hasError ? "重试同步" : "同步清单"
+    }
+
+    private var pickupAction: some View {
+        Button {
+            if session.preservesLoginForm { openLogin() }
+            else { session.load(pageURL) }
+        } label: {
+            Label(pickupActionTitle, systemImage: "arrow.clockwise")
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 34)
+        }.buttonStyle(.bordered).disabled(session.isLoading)
     }
 }
 
