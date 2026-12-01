@@ -255,6 +255,11 @@ struct OfficialEmptyConfirmation {
 }
 
 enum OfficialAuthenticationFlow {
+    static func isLoginPage(_ url: URL?) -> Bool {
+        guard let url, url.scheme == "https", let host = url.host?.lowercased() else { return false }
+        return host == "login.m.taobao.com" || host == "login.taobao.com"
+    }
+
     /// 与淘宝页面公开 lib-login 的 generateUrl 使用相同的官方入口和 redirectURL 参数。
     static func logoutURL(returningTo destination: URL) -> URL? {
         guard destination.scheme == "https", destination.host == "pages-fast.m.taobao.com" else { return nil }

@@ -160,10 +160,22 @@ struct PrivacyShield: UIViewRepresentable {
         var cover: UIWindow?
         override init() {
             super.init()
-            NotificationCenter.default.addObserver(self, selector: #selector(hideContent), name: UIApplication.willResignActiveNotification, object: nil)
-            NotificationCenter.default.addObserver(self, selector: #selector(showContent), name: UIApplication.didBecomeActiveNotification, object: nil)
+            // 系统暂时中断前台操作时不遮挡界面；进入后台后系统才截取多任务画面。
+            NotificationCenter.default.addObserver(self, selector: #selector(didEnterBackground(_:)), name: UIScene.didEnterBackgroundNotification, object: nil)
+            NotificationCenter.default.addObserver(self, selector: #selector(willEnterForeground(_:)), name: UIScene.willEnterForegroundNotification, object: nil)
         }
-        @objc func hideContent() {
+
+        @objc private func didEnterBackground(_ notification: Notification) {
+            guard let source = notification.object as? UIWindowScene, source === scene else { return }
+            hideContent()
+        }
+
+        @objc private func willEnterForeground(_ notification: Notification) {
+            guard let source = notification.object as? UIWindowScene, source === scene else { return }
+            showContent()
+        }
+
+        private func hideContent() {
             guard enabled, cover == nil, let scene else { return }
             let window = UIWindow(windowScene: scene)
             window.windowLevel = .alert + 1
@@ -181,11 +193,11 @@ struct PrivacyShield: UIViewRepresentable {
             cover = window
             window.isHidden = false
         }
-        @objc func showContent() { cover?.isHidden = true; cover = nil }
+        private func showContent() { cover?.isHidden = true; cover = nil }
         func update(_ enabled: Bool) {
             self.enabled = enabled
-            if !enabled || UIApplication.shared.applicationState == .active { showContent() }
-            else { hideContent() }
+            if enabled && scene?.activationState == .background { hideContent() }
+            else { showContent() }
         }
         func stop() { NotificationCenter.default.removeObserver(self); showContent() }
     }

@@ -838,7 +838,7 @@ struct SettingsView: View {
                 Toggle(isOn: $privacyShield) { SettingsRowLabel("后台隐私遮罩", symbol: "eye.slash", color: .purple) }.tint(.green)
                 NavigationLink { LocalDataSettingsView() } label: { SettingsRowLabel("短信与本地记录", symbol: "message.fill", color: .green) }
             } header: { Text("数据与隐私") } footer: { Text("后台遮罩隐藏多任务预览中的包裹和短信。记录仅保存在本机。") }
-            Section("关于涂涂取件") { Text("版本 0.7.13 · 本地开发版").foregroundStyle(.secondary) }
+            Section("关于涂涂取件") { Text("版本 0.7.14 · 本地开发版").foregroundStyle(.secondary) }
         }.listStyle(.insetGrouped).navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
             .fullScreenCover(isPresented: $officialLogin) { OfficialPickupView(initialPage: 0) }
     }
@@ -964,6 +964,8 @@ final class OfficialPickupSession: NSObject, ObservableObject, WKNavigationDeleg
     @Published var readResult: OfficialPageRead?
     @Published var failure: AppServiceIssue?
     @Published private(set) var authenticationDestination: URL?
+    @Published private(set) var isShowingLoginPage = false
+    var preservesLoginForm: Bool { isShowingLoginPage || authenticationDestination != nil }
     private var pendingPage = false
     private var generation = 0
     private var readAttempt = 0
@@ -998,6 +1000,7 @@ final class OfficialPickupSession: NSObject, ObservableObject, WKNavigationDeleg
 
     func fail(_ issue: AppServiceIssue) {
         emptyConfirmation.reset()
+        if issue == .login { isShowingLoginPage = true }
         failure = issue; status = issue.message; isLoading = false; hasError = true
     }
 
@@ -1005,6 +1008,7 @@ final class OfficialPickupSession: NSObject, ObservableObject, WKNavigationDeleg
         generation += 1
         emptyConfirmation.reset()
         authenticationDestination = nil
+        isShowingLoginPage = false
         webView.stopLoading()
         readResult = nil
         isLoading = false
@@ -1014,6 +1018,7 @@ final class OfficialPickupSession: NSObject, ObservableObject, WKNavigationDeleg
         generation += 1
         emptyConfirmation.reset()
         authenticationDestination = nil
+        isShowingLoginPage = OfficialAuthenticationFlow.isLoginPage(url)
         pendingPage = url == Self.parcels
         readAttempt = 0
         readResult = nil
@@ -1045,6 +1050,10 @@ final class OfficialPickupSession: NSObject, ObservableObject, WKNavigationDeleg
         hasError = false
     }
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if OfficialAuthenticationFlow.isLoginPage(webView.url) { isShowingLoginPage = true }
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         isLoading = false
         if let destination = authenticationDestination {
@@ -1054,6 +1063,11 @@ final class OfficialPickupSession: NSObject, ObservableObject, WKNavigationDeleg
             }
             authenticationDestination = nil
             pendingPage = destination == Self.parcels
+        }
+        if OfficialAuthenticationFlow.isLoginPage(webView.url) { fail(.login); return }
+        let destination = pendingPage ? Self.parcels : Self.identity
+        if webView.url?.host == destination.host, webView.url?.path == destination.path {
+            isShowingLoginPage = false
         }
         status = "官方页面已加载"
         if pendingPage { readPending(); return }
@@ -1071,8 +1085,7 @@ final class OfficialPickupSession: NSObject, ObservableObject, WKNavigationDeleg
         guard let currentURL = webView.url,
               currentURL.host == Self.parcels.host,
               currentURL.path == Self.parcels.path else {
-            let current = webView.url?.absoluteString.lowercased() ?? ""
-            fail(current.contains("login") ? .login : .unavailable)
+            fail(OfficialAuthenticationFlow.isLoginPage(webView.url) ? .login : .unavailable)
             return
         }
         guard let url = Bundle.main.url(forResource: "cainiao-reader", withExtension: "js"),
@@ -1124,6 +1137,7 @@ final class OfficialPickupSession: NSObject, ObservableObject, WKNavigationDeleg
                 }
                 return
             }
+            if result.state == "login_required" { self.isShowingLoginPage = true }
             self.failure = result.state == "login_required" ? .login : result.state == "filtered_empty" ? .phoneFilter : nil
             self.status = result.state == "ready" ? "正在同步清单…" : result.state == "login_required" ? AppServiceIssue.login.message : result.message
             self.hasError = result.state != "ready"
@@ -1225,46 +1239,33 @@ struct OfficialPickupView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("官方页面", selection: $page) {
-                    Text("待取记录").tag(0)
-                    Text("身份码").tag(1)
-                }.pickerStyle(.segmented).padding(12).disabled(session.authenticationDestination != nil)
-                if session.isLoading { ProgressView().frame(maxWidth: .infinity).padding(8) }
+                if !session.preservesLoginForm {
+                    Picker("官方页面", selection: $page) {
+                        Text("待取记录").tag(0)
+                        Text("身份码").tag(1)
+                    }.pickerStyle(.segmented).padding(12)
+                    if session.isLoading { ProgressView().frame(maxWidth: .infinity).padding(8) }
+                }
                 OfficialPickupWebView(session: session)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .background(Palette.paper)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 10) {
-                    if page == 0 {
-                        Button { session.load(OfficialPickupSession.parcels) } label: {
-                            Label("读取当前待取件到涂涂取件", systemImage: "arrow.triangle.2.circlepath")
-                                .frame(maxWidth: .infinity).padding(.vertical, 6)
-                        }.buttonStyle(.borderedProminent).disabled(session.isLoading || session.authenticationDestination != nil)
-                    }
-                    if session.hasError {
-                        Button("重试") { session.load(pageURL) }
-                            .font(.subheadline.weight(.semibold))
-                        if let failure = session.failure, [.login, .phoneFilter, .incomplete].contains(failure) {
-                            Button("重新登录淘宝") { confirmingAuthentication = true }
-                                .font(.subheadline.weight(.semibold))
-                        }
-                    }
-                    if page == 0 || session.hasError || session.authenticationDestination != nil {
-                        AppMessage(session.status).font(.caption)
-                            .foregroundStyle(session.hasError ? Color.orange : Color.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }.padding(page == 0 || session.hasError || session.authenticationDestination != nil ? 14 : 0).background(.bar)
+                if !session.preservesLoginForm || (session.hasError && session.failure != nil && session.failure != .login) {
+                    pickupControls
+                }
             }
+            // 登录时让 WebKit 处理键盘和输入框滚动，避免 SwiftUI 再压缩网页。
+            .ignoresSafeArea(session.preservesLoginForm ? .keyboard : [], edges: .bottom)
             .navigationTitle(page == 1 ? "淘宝身份码" : "淘宝待取记录").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("返回") { dismiss() } }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button("刷新官方页面", systemImage: "arrow.clockwise") { session.load(pageURL) }
-                            .disabled(session.authenticationDestination != nil)
+                            .disabled(session.preservesLoginForm)
                         Button("复制同步诊断", systemImage: "doc.on.doc") { session.copyDiagnostics() }
-                            .disabled(page != 0 || session.isLoading || session.authenticationDestination != nil)
+                            .disabled(page != 0 || session.isLoading || session.preservesLoginForm)
                         Button("重新登录淘宝", systemImage: "person.crop.circle") { confirmingAuthentication = true }
                         Link("在浏览器打开", destination: pageURL)
                         Text("内容由淘宝官方提供，身份码由官方刷新")
@@ -1288,13 +1289,13 @@ struct OfficialPickupView: View {
             }
             .onChange(of: page) { _, _ in session.load(pageURL) }
             .onChange(of: scenePhase) { _, phase in
-                guard session.authenticationDestination == nil && !sync.isAuthenticating else { return }
+                let isSigningIn = session.preservesLoginForm || sync.isAuthenticating
                 if phase == .background {
-                    refreshAfterBackground = true
-                    session.stop()
-                } else if phase == .active && refreshAfterBackground {
+                    refreshAfterBackground = !isSigningIn
+                    if refreshAfterBackground { session.stop() }
+                } else if phase == .active, refreshAfterBackground {
                     refreshAfterBackground = false
-                    session.load(pageURL)
+                    if !isSigningIn { session.load(pageURL) }
                 }
             }
             .onChange(of: session.readResult) { _, result in
@@ -1310,6 +1311,30 @@ struct OfficialPickupView: View {
                 }
             }
         }
+    }
+
+    private var pickupControls: some View {
+        VStack(spacing: 10) {
+            if page == 0 && !session.preservesLoginForm {
+                Button { session.load(OfficialPickupSession.parcels) } label: {
+                    Label("读取当前待取件到涂涂取件", systemImage: "arrow.triangle.2.circlepath")
+                        .frame(maxWidth: .infinity).padding(.vertical, 6)
+                }.buttonStyle(.borderedProminent).disabled(session.isLoading)
+            }
+            if session.hasError {
+                Button("重试") { session.load(pageURL) }
+                    .font(.subheadline.weight(.semibold))
+                if let failure = session.failure, [.login, .phoneFilter, .incomplete].contains(failure) {
+                    Button("重新登录淘宝") { confirmingAuthentication = true }
+                        .font(.subheadline.weight(.semibold))
+                }
+            }
+            if page == 0 || session.hasError {
+                AppMessage(session.status).font(.caption)
+                    .foregroundStyle(session.hasError ? Color.orange : Color.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }.padding(page == 0 || session.hasError ? 14 : 0).background(.bar)
     }
 }
 

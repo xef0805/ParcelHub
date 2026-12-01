@@ -22,6 +22,11 @@ struct OfficialSnapshotTests {
         let login = URLComponents(string: loginValue)!
         precondition(login.host == "login.m.taobao.com" && login.path == "/login.htm")
         precondition(login.queryItems!.first { $0.name == "redirectURL" }!.value == destination.absoluteString)
+        precondition(OfficialAuthenticationFlow.isLoginPage(login.url))
+        precondition(OfficialAuthenticationFlow.isLoginPage(logout))
+        precondition(!OfficialAuthenticationFlow.isLoginPage(destination))
+        precondition(!OfficialAuthenticationFlow.isLoginPage(URL(string: "https://pages-fast.m.taobao.com/pickup?next=login.m.taobao.com")))
+        precondition(!OfficialAuthenticationFlow.isLoginPage(URL(string: "https://login.m.taobao.com.example.org/login.htm")))
         precondition(OfficialAuthenticationFlow.logoutURL(returningTo: URL(string: "https://pages-fast.m.taobao.com.example.org/")!) == nil)
         precondition(OfficialAuthenticationFlow.logoutURL(returningTo: URL(string: "http://pages-fast.m.taobao.com/")!) == nil)
         precondition(AppServiceIssue.from(URLError(.notConnectedToInternet)) == .offline)
