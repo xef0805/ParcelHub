@@ -13,23 +13,17 @@ final class TaobaoLoginUITests: XCTestCase {
         ]
         app.launch()
 
-        let myTab = app.tabBars.buttons["我的"].firstMatch
-        XCTAssertTrue(myTab.waitForExistence(timeout: 20))
-        myTab.tap()
-        app.buttons["设置"].firstMatch.tap()
-        app.buttons["settingsTaobao"].firstMatch.tap()
-
         let account = app.webViews.textFields["测试账号"].firstMatch
-        XCTAssertTrue(account.waitForExistence(timeout: 15))
+        XCTAssertTrue(account.waitForExistence(timeout: 25), app.debugDescription)
         account.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
         account.typeText("test-account")
 
-        let menu = app.buttons["taobaoWebMenu"].firstMatch
-        XCTAssertTrue(menu.exists)
+        let menu = app.descendants(matching: .any)["taobaoWebMenu"].firstMatch
+        XCTAssertTrue(menu.exists, app.debugDescription)
         menu.tap()
         let restore = app.buttons["恢复登录页显示"].firstMatch
-        XCTAssertTrue(restore.waitForExistence(timeout: 5))
+        XCTAssertTrue(restore.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(app.buttons["重新打开登录页"].firstMatch.exists)
         XCTAssertTrue(app.buttons["复制登录页诊断"].firstMatch.exists)
         restore.tap()

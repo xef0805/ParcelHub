@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   login-ui:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 12
     steps:
       - name: Check out source
@@ -19,7 +19,7 @@ jobs:
         run: |
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
           xcodebuild -project ios/ParcelHub.xcodeproj -scheme ParcelHub -configuration Debug \
-            -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' -parallel-testing-enabled NO \
+            -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' -parallel-testing-enabled NO \
             -only-testing:ParcelHubUITests/TaobaoLoginUITests test
 
   build:

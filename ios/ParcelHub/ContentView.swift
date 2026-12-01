@@ -829,7 +829,6 @@ struct SettingsView: View {
                 Toggle(isOn: $clipboard.enabled) { SettingsRowLabel("剪贴板智能识别", symbol: "doc.on.clipboard", color: .orange) }
                     .tint(.green)
                 Button { officialLogin = true } label: { SettingsRowLabel("淘宝登录与官方清单", symbol: "person.crop.circle", color: .orange) }
-                    .accessibilityIdentifier("settingsTaobao")
             } header: { Text("自动检查") } footer: { Text("自动刷新仅支持淘宝，剪贴板导入需确认。") }
             Section("身份码") {
                 NavigationLink { StationCredentialSettingsView() } label: { SettingsRowLabel("地点身份码绑定", symbol: "barcode.viewfinder", color: .purple) }

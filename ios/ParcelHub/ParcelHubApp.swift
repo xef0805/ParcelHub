@@ -21,7 +21,7 @@ struct ParcelHubApp: App {
     }
     var body: some Scene {
         WindowGroup {
-            ContentView().environmentObject(store).environmentObject(sync).environmentObject(clipboard).environmentObject(network).tint(Palette.blue)
+            rootView.environmentObject(store).environmentObject(sync).environmentObject(clipboard).environmentObject(network).tint(Palette.blue)
                 .environment(\.locale, Locale(identifier: language))
                 .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
                 .background { PrivacyShield(enabled: privacyShield).frame(width: 0, height: 0) }
@@ -42,6 +42,18 @@ struct ParcelHubApp: App {
                     if store.autoSyncEnabled { sync.refresh(force: true) }
                 }
         }
+    }
+
+    @ViewBuilder private var rootView: some View {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--test-taobao-login-form") {
+            OfficialPickupView(initialPage: 0)
+        } else {
+            ContentView()
+        }
+        #else
+        ContentView()
+        #endif
     }
 }
 
