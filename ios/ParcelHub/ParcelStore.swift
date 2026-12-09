@@ -183,6 +183,7 @@ final class ParcelStore: ObservableObject {
         parcels[index].deletedAt = Date()
         parcels[index].smsFingerprint = parcels[index].smsFingerprint ?? parcels[index].smsOriginal.map { ParcelIdentity.fingerprint($0) }
         parcels[index].smsOriginal = nil; parcels[index].smsSender = nil; parcels[index].smsImportedAt = nil
+        parcels[index].productTitle = nil; parcels[index].productImageURL = nil
         persistParcels()
         offerUndo(kind: .deletion, before: [before], message: "已删除记录")
     }

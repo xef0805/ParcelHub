@@ -40,7 +40,7 @@ struct ParcelNoteView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section { Text(parcel.title).foregroundStyle(.secondary) }
+                Section { Text(parcel.displayTitle).foregroundStyle(.secondary) }
                 Section {
                     TextField("例如：鞋子、帮家人取", text: $note, axis: .vertical).lineLimit(3...5)
                         .onChange(of: note) { _, value in if value.count > 120 { note = String(value.prefix(120)) } }
@@ -126,7 +126,7 @@ struct BatchCollectionView: View {
                             HStack(spacing: 12) {
                                 Image(systemName: selected.contains(parcel.id) ? "checkmark.circle.fill" : "circle")
                                 VStack(alignment: .leading, spacing: 6) {
-                                    Text(parcel.title).foregroundStyle(.primary)
+                                    Text(parcel.displayTitle).foregroundStyle(.primary)
                                     Text(parcel.pickupCode).font(.headline.monospaced())
                                     if let note = parcel.note, !note.isEmpty { Text(note).font(.caption).foregroundStyle(.secondary) }
                                 }

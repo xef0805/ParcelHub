@@ -34,6 +34,10 @@ enum OfficialSnapshotMerge {
             if index == nil || (["taobao-web", "cainiao-web"].contains(parcel.source ?? "") && parcel.title == row.title && !parcel.hasSMS) {
                 parcel.title = ParcelNaming.nextTitle(in: parcels, date: parcel.addedAt)
             }
+            if parcel.deletedAt == nil {
+                parcel.productTitle = row.productTitle ?? parcel.productTitle
+                parcel.productImageURL = row.productImageURL ?? parcel.productImageURL
+            }
             parcel.providerID = "taobao"
             // 同一地点的已知日期只保存一次，防止官方缓存的“今日到站”每天重置本地天数。
             let knownArrival = ParcelIdentity.text(parcel.station) == ParcelIdentity.text(row.station) ? parcel.arrivedOn : nil

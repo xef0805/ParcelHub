@@ -25,7 +25,7 @@ function setup(request, path = '/wow/z/uniapp/1100333/last-mile-fe/m-end-school-
         const previous = listeners.get(event);
         listeners.set(event, previous ? () => { previous(); callback(); } : callback);
       }},
-    Date: TestDate, setInterval: fn => (intervals.push(fn), intervals.length), setTimeout() {}, clearInterval() {}});
+    Date: TestDate, URL, setInterval: fn => (intervals.push(fn), intervals.length), setTimeout() {}, clearInterval() {}});
   vm.runInContext(source, context);
   return {window, read: () => window.__tutuTaobaoFreshness?.read(), advance: ms => now += ms, listeners, intervals,
     inject: () => vm.runInContext(source, context), evaluate: script => vm.runInContext(script, context)};
@@ -415,6 +415,63 @@ function emptyManifest(stationGroupList = []) {
     {componentCode: 'stationPkgGroup', data: {stationGroupList}}
   ], staPkgAssembles: []}}};
 }
+
+test('从本轮待取卡片取商品名和缩略图，保留包裹编号和快递信息', async () => {
+  const trackingNumber = 'TESTZTO00001';
+  const snapshot = parsePage(staleCard);
+  const productTitle = '无线机械键盘';
+  const productImageURL = 'https://img.alicdn.com/bao/uploaded/i1/123456789/O1CN0product.jpg';
+  const response = emptyManifest([{stationGroup: [
+    {componentCode: 'groupList', data: {groupList: [{packageList: [
+      {waybillNo: trackingNumber.toLowerCase(), picUrl: productImageURL.slice(6) + '?width=80',
+        thirdLine: [{type: 'CHARACTER', text: productTitle}]}
+    ]}]}},
+    {componentCode: 'recommend', data: {packageList: [{waybillNo: trackingNumber,
+      thirdLine: [{type: 'ITEM_TITLE', text: '不相关的推荐商品'}]}]}}
+  ]}]);
+  response.data.data.componentList[0].data[0].count = 1;
+  const h = setup(() => Promise.resolve(response));
+  const verify = h.window.__tutuTaobaoFreshness.verify;
+  await h.window.lib.mtop.request({api, data: {}});await tick();h.advance(500);
+  const enriched = verify(snapshot);
+  const row = enriched.parcels[0];
+  assert.equal(row.productTitle, productTitle);
+  assert.equal(row.productImageURL, productImageURL);
+  assert.equal(row.title, snapshot.parcels[0].title);
+  assert.equal(row.pickupCode, snapshot.parcels[0].pickupCode);
+  assert.doesNotMatch(JSON.stringify(h.read()), /TESTZTO00001|无线机械键盘|O1CN0product/);
+  const local = mergeOfficialSnapshot({version: 1, customProviders: [], parcels: []}, snapshot);
+  local.parcels[0].note = '记得带取件袋';
+  const merged = mergeOfficialSnapshot(local, enriched);
+  const refreshedWithoutGoods = mergeOfficialSnapshot(merged, snapshot);
+  assert.equal(refreshedWithoutGoods.parcels[0].id, local.parcels[0].id);
+  assert.equal(refreshedWithoutGoods.parcels[0].title, local.parcels[0].title);
+  assert.equal(refreshedWithoutGoods.parcels[0].note, local.parcels[0].note);
+  assert.equal(refreshedWithoutGoods.parcels[0].productImageURL, productImageURL);
+  assert.equal(filterParcels(refreshedWithoutGoods, [], {search: productTitle}).length, 1);
+  assert.equal(verify({...snapshot, parcels: [{...snapshot.parcels[0], trackingNumber: 'TESTZTO00002'}]}).parcels[0].productTitle, undefined);
+});
+
+test('物流图标、重复运单和失效响应不能导入商品资料，商品名可以单独导入', async () => {
+  const snapshot = parsePage(staleCard);
+  const row = {waybillNo: 'TESTZTO00001', picUrl: 'https://gw.alicdn.com/imgextra/i1/shipper.png',
+    thirdLine: [{text: '商品名称：收纳袋'}]};
+  const packages = [row];
+  let response = emptyManifest([{stationGroup: [{componentCode: 'packageList', data: {packageList: packages}}]}]);
+  response.data.data.componentList[0].data[0].count = 1;
+  const h = setup(() => Promise.resolve(response));
+  const verify = h.window.__tutuTaobaoFreshness.verify;
+  await h.window.lib.mtop.request({api, data: {}});await tick();h.advance(500);
+  assert.equal(verify(snapshot).parcels[0].productTitle, '收纳袋');
+  assert.equal(verify(snapshot).parcels[0].productImageURL, undefined);
+  packages.push({...row, thirdLine: [{text: '商品名称：另一件商品'}]});
+  await h.window.lib.mtop.request({api, data: {}});await tick();h.advance(500);
+  assert.equal(verify(snapshot).parcels[0].productTitle, undefined);
+  response = {ret: ['FAIL_SYS_SERVICE_FAULT']};
+  await h.window.lib.mtop.request({api, data: {}});await tick();h.advance(500);
+  assert.equal(verify(snapshot).state, 'error');
+  assert.equal(verify(snapshot).parcels.length, 0);
+});
 
 test('只移除当前待取页的 FCC 首屏快照，实时主体为空也不读取旧快照', () => {
   const key = 'fcc-cache--' + pendingPath;

@@ -27,11 +27,14 @@ test('标记已取后同步空清单，再撤销，包裹仍能在待取列表�
 });
 test('删除立即清除持久化短信，撤销恢复同一记录的短信并保留同步更新',()=>{
   let state=initial();state.parcels[0]={...state.parcels[0],collectedAt:'2026-11-16T00:00:00Z',smsOriginal:'虚构短信',smsSender:'中通',smsImportedAt:'2026-11-16T00:00:00Z'};
+  state.parcels[0].productTitle='帆布袋';
   const action=parcelAction(state,['000001'],'delete');
   assert.equal(action.state.parcels[0].smsOriginal,null);
+  assert.equal(action.state.parcels[0].productTitle,null);
   const current={...action.state,parcels:action.state.parcels.map(p=>({...p,lastReadAt:'new-read'}))};
   const result=undoParcelAction(current,action.receipt);
   assert.equal(result.state.parcels[0].smsOriginal,'虚构短信');assert.equal(result.state.parcels[0].lastReadAt,'new-read');
+  assert.equal(result.state.parcels[0].productTitle,'帆布袋');
   assert.equal(result.state.parcels[0].collectedAt,state.parcels[0].collectedAt);
 });
 test('旧撤销不能覆盖用户后续操作，也不恢复被删除的包裹',()=>{

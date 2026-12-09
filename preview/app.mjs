@@ -23,6 +23,19 @@ const mark = id => {
   return `<span class="mark">${brand ? `<img src="${esc(brand.preview)}" alt="${esc(brand.name)}">` : '▣'}</span>`;
 };
 const carrierID = company => [['韵达','yunda'],['中通','zto'],['申通','sto'],['圆通','yto'],['顺丰','sf'],['京东','jd'],['极兔','jtexpress'],['德邦','deppon'],['EMS','ems'],['邮政','post'],['菜鸟','cainiao']].find(([name]) => company.toUpperCase().includes(name))?.[1];
+const parcelTitle = parcel => parcel.productTitle || parcel.title;
+function parcelMark(parcel) {
+  const fallback = mark(carrierID(parcel.carrier) || parcel.providerID);
+  return /^https:\/\/[a-z0-9]+\.alicdn\.com\//i.test(parcel.productImageURL || '')
+    ? `<span class="parcel-art">${fallback}<img src="${esc(parcel.productImageURL)}" alt="" referrerpolicy="no-referrer" hidden></span>`
+    : fallback;
+}
+document.addEventListener('load', ({target}) => {
+  if (target.matches?.('.parcel-art > img')) {
+    target.previousElementSibling.hidden = true;
+    target.hidden = false;
+  }
+}, true);
 function notify(text,duration=3000) {
   const toast=$('#toast');clearTimeout(toastTimer);
   toast.textContent=text;toast.hidden=false;toast.classList.remove('visible');
@@ -71,8 +84,8 @@ function card(p) {
   const alternatives=pickupCredentials(p).filter(c=>c.isCurrent&&c.pickupCode&&c.pickupCode!==p.pickupCode);
   const tracking=p.trackingNumber?`<span aria-hidden="true">·</span><span class="tracking-inline"><span class="tracking-number" data-user-content title="${esc(p.trackingNumber)}">${esc(p.trackingNumber)}</span><button class="copy-tracking" data-copy-tracking="${esc(p.id)}" aria-label="复制运单号">${copyIcon}</button></span>`:'';
   const action=p.collectedAt?(p.smsOriginal?`<button class="history-sms-button" data-sms="${esc(p.id)}" aria-label="短信身份码">✉</button>`:''):`<button data-copy="${esc(p.id)}">复制</button>`;
-  const article=`<article class="parcel-card"><div class="parcel-top">${mark(carrierID(p.carrier)||p.providerID)}<div class="parcel-info"><h3><button class="parcel-title-button" data-note="${esc(p.id)}" title="编辑备注"><span data-user-content>${esc(p.title)}</span></button></h3><div class="parcel-meta"><span data-user-content>${esc(p.carrier||'快递')}</span>${tracking}</div></div><button class="collect-button" data-collect="${esc(p.id)}">${p.collectedAt?'恢复待取':'我已取件'}</button></div><div class="code-row"><div class="code-details"><strong>${esc(p.pickupCode)}</strong>${arrivalStamp(p)}</div><div class="code-actions">${action}</div></div>${p.note?`<button class="parcel-note" data-note="${esc(p.id)}" aria-label="编辑备注"><span data-user-content>${esc(p.note)}</span></button>`:''}${alternatives.map(c=>`<p class="tracking-line">${esc(providers().find(x=>x.id===c.providerID)?.name||'其他来源')}取件码 · ${esc(c.pickupCode)}</p>`).join('')}</article>`;
-  return p.collectedAt?`<div class="history-swipe" data-history-swipe="${esc(p.id)}"><button class="history-delete" data-delete-collected="${esc(p.id)}" aria-label="删除${esc(p.title)}" tabindex="-1">${trashIcon}</button>${article}</div>`:article;
+  const article=`<article class="parcel-card"><div class="parcel-top">${parcelMark(p)}<div class="parcel-info"><h3><button class="parcel-title-button" data-note="${esc(p.id)}" title="编辑备注"><span data-user-content>${esc(parcelTitle(p))}</span></button></h3><div class="parcel-meta"><span data-user-content>${esc(p.carrier||'快递')}</span>${tracking}</div></div><button class="collect-button" data-collect="${esc(p.id)}">${p.collectedAt?'恢复待取':'我已取件'}</button></div><div class="code-row"><div class="code-details"><strong>${esc(p.pickupCode)}</strong>${arrivalStamp(p)}</div><div class="code-actions">${action}</div></div>${p.note?`<button class="parcel-note" data-note="${esc(p.id)}" aria-label="编辑备注"><span data-user-content>${esc(p.note)}</span></button>`:''}${alternatives.map(c=>`<p class="tracking-line">${esc(providers().find(x=>x.id===c.providerID)?.name||'其他来源')}取件码 · ${esc(c.pickupCode)}</p>`).join('')}</article>`;
+  return p.collectedAt?`<div class="history-swipe" data-history-swipe="${esc(p.id)}"><button class="history-delete" data-delete-collected="${esc(p.id)}" aria-label="删除${esc(parcelTitle(p))}" tabindex="-1">${trashIcon}</button>${article}</div>`:article;
 }
 function smsView(id){
   const p=state.parcels.find(p=>p.id===id&&!p.deletedAt);if(!p)return;
@@ -84,7 +97,7 @@ function smsView(id){
 function smsEntry(station){
   const rows=filterParcels({...state,parcels:state.parcels.filter(p=>!p.isDemo)},providers()).filter(p=>p.smsOriginal&&(!station||p.station===station||pickupCredentials(p).some(c=>c.station===station)));
   if(rows.length===1){smsView(rows[0].id);return;}
-  open(`${heading('短信身份码')}<div class="binding-choices">${rows.length?rows.map(p=>`<button class="provider-tile" data-sms="${esc(p.id)}"><span class="detail"><strong data-user-content>${esc(p.title)}</strong><small>${esc(p.station)} · ${esc(p.pickupCode)}</small></span><span>›</span></button>`).join(''):'<p class="hint">暂无待取短信，历史短信可在已取记录查看。</p>'}</div>`);
+  open(`${heading('短信身份码')}<div class="binding-choices">${rows.length?rows.map(p=>`<button class="provider-tile" data-sms="${esc(p.id)}"><span class="detail"><strong data-user-content>${esc(parcelTitle(p))}</strong><small>${esc(p.station)} · ${esc(p.pickupCode)}</small></span><span>›</span></button>`).join(''):'<p class="hint">暂无待取短信，历史短信可在已取记录查看。</p>'}</div>`);
 }
 function render() {
   const records = {...state, parcels:state.parcels.filter(p => !p.isDemo)};
@@ -102,7 +115,7 @@ function render() {
   const watching=filterWatching(records).filter(p=>!$('#search').value.trim()||[p.title,p.carrier,p.trackingNumber].join(' ').toLowerCase().includes($('#search').value.trim().toLowerCase()));
   $('#watching-panel').hidden=!watching.length;
   $('#watching-count').textContent=watching.length;
-  $('#watching-list').innerHTML=watching.map(p=>`<article class="parcel-card tracking-card"><div class="tracking-head"><div><h3 data-user-content>${esc(p.title)}</h3><div class="tracking-line"><span data-user-content>${esc(p.trackingNumber)}</span><button class="copy-tracking" data-copy-tracking="${esc(p.id)}" aria-label="复制运单号">${copyIcon}</button></div></div><span>待确认</span></div><div class="tracking-actions"><button class="text-button" data-complete-tracking="${esc(p.id)}">补充取件短信</button></div></article>`).join('');
+  $('#watching-list').innerHTML=watching.map(p=>`<article class="parcel-card tracking-card"><div class="tracking-head"><div><h3 data-user-content>${esc(parcelTitle(p))}</h3><div class="tracking-line"><span data-user-content>${esc(p.trackingNumber)}</span><button class="copy-tracking" data-copy-tracking="${esc(p.id)}" aria-label="复制运单号">${copyIcon}</button></div></div><span>待确认</span></div><div class="tracking-actions"><button class="text-button" data-complete-tracking="${esc(p.id)}">补充取件短信</button></div></article>`).join('');
   if(providerDrag)return;
   const all = ordered();
   $('#provider-grid').classList.toggle('sorting',sorting);
@@ -392,7 +405,7 @@ function performAction(ids,kind,station) {
 function feedback(){if(state?.hapticsEnabled!==false)navigator.vibrate?.(8);}
 function noteEditor(id) {
   const p=state.parcels.find(p=>p.id===id&&!p.deletedAt);if(!p)return;
-  open(`${heading('包裹备注')}<form class="modal-form" id="note-form"><p data-user-content>${esc(p.title)}</p><label class="field">包裹备注<textarea id="parcel-note" maxlength="240" placeholder="例如：鞋子、帮家人取">${esc(p.note||'')}</textarea></label><p class="hint">最多120字，自动同步不会覆盖。</p><p id="note-error" class="error" role="alert" hidden></p><button class="button primary" type="submit">保存</button></form>`);
+  open(`${heading('包裹备注')}<form class="modal-form" id="note-form"><p data-user-content>${esc(parcelTitle(p))}</p><label class="field">包裹备注<textarea id="parcel-note" maxlength="240" placeholder="例如：鞋子、帮家人取">${esc(p.note||'')}</textarea></label><p class="hint">最多120字，自动同步不会覆盖。</p><p id="note-error" class="error" role="alert" hidden></p><button class="button primary" type="submit">保存</button></form>`);
   $('#note-form').onsubmit=event=>{event.preventDefault();try{save(saveParcelNote(state,id,$('#parcel-note').value));modal.close();notify('已保存备注');}catch(error){$('#note-error').hidden=false;$('#note-error').textContent=error.message;}};
 }
 function stationMenu(station) {
@@ -411,7 +424,7 @@ function stationEditor(station) {
 }
 function batchCollection(station) {
   const rows=filterParcels(state,providers()).filter(p=>!p.isDemo&&p.station===station);
-  open(`${heading('批量取件')}<form id="batch-form" class="modal-form"><p data-user-content>${esc(stationName(state,station))}</p><div class="batch-rows">${rows.map(p=>`<label class="batch-row"><input type="checkbox" name="batch-parcel" value="${esc(p.id)}"><span><strong data-user-content>${esc(p.title)}</strong><span data-user-content>${esc(p.pickupCode)}</span>${p.note?`<small data-user-content>${esc(p.note)}</small>`:''}</span></label>`).join('')}</div><p class="hint">勾选实际取走的包裹，完成后可撤销。</p><button id="batch-submit" type="submit" class="button primary" disabled>标记已取</button></form>`);
+  open(`${heading('批量取件')}<form id="batch-form" class="modal-form"><p data-user-content>${esc(stationName(state,station))}</p><div class="batch-rows">${rows.map(p=>`<label class="batch-row"><input type="checkbox" name="batch-parcel" value="${esc(p.id)}"><span><strong data-user-content>${esc(parcelTitle(p))}</strong><span data-user-content>${esc(p.pickupCode)}</span>${p.note?`<small data-user-content>${esc(p.note)}</small>`:''}</span></label>`).join('')}</div><p class="hint">勾选实际取走的包裹，完成后可撤销。</p><button id="batch-submit" type="submit" class="button primary" disabled>标记已取</button></form>`);
   const selected=()=>[...document.querySelectorAll('[name="batch-parcel"]:checked')].map(box=>box.value);
   $('#batch-form').onchange=()=>{$('#batch-submit').disabled=!selected().length;};
   $('#batch-form').onsubmit=event=>{event.preventDefault();performAction(selected(),'batch',station);modal.close();};

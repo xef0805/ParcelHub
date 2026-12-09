@@ -9,6 +9,7 @@
   const installed = new WeakSet();
   let serial = 0, outcome = 'waiting', completedAt = 0;
   let manifest = null;
+  let products = new Map();
   let removedSnapshot = false;
   function discardPageSnapshot() {
     // 官方 FCC 把旧 DOM 盖在实时页面上，原本依赖 jstracker.fsp 才移除。
@@ -32,6 +33,60 @@
     state: pending.size || (outcome === 'ready' && Date.now() - completedAt < 500) ? 'loading' : outcome,
     serial, completedAt, manifest, removedSnapshot
   });
+  function pickupProducts(pendingGroups, legacyGroups) {
+    const array = value => Array.isArray(value) ? value : [];
+    // 官方待取分组的包裹卡片；同页推荐商品不在这些分组中。
+    const rows = Array.isArray(pendingGroups) ? pendingGroups.flatMap(group => array(group?.stationGroup).flatMap(part => {
+      if (part?.componentCode === 'groupList') return array(part.data?.groupList).flatMap(group => array(group?.packageList));
+      return ['packageList', 'smartPackageList', 'cabinetOpen'].includes(part?.componentCode) ? array(part.data?.packageList) : [];
+    })) : array(legacyGroups).flatMap(group => array(group?.certainPkgList));
+    const result = new Map();
+    for (const row of rows) {
+      const number = typeof row?.waybillNo === 'string' ? row.waybillNo.trim().toUpperCase() : '';
+      if (!/^[A-Z0-9]{6,40}$/.test(number)) continue;
+      if (result.has(number)) { result.set(number, null); continue; }
+      const details = {};
+      // picUrl 也可能是承运商图标，只收商品 CDN 的上传图片路径。
+      if (typeof row.picUrl === 'string' && row.picUrl.length <= 2048) {
+        try {
+          const image = new URL(row.picUrl.startsWith('//') ? 'https:' + row.picUrl : row.picUrl);
+          if (image.protocol === 'https:' && !image.username && !image.password && !image.port
+              && /^[a-z0-9]+\.alicdn\.com$/.test(image.hostname)
+              && /^\/(?:bao\/uploaded\/)?(?:i[1-4]\/){1,2}\d{5,}\/[a-z\d_.!,%-]+\.(?:jpe?g|png|webp|avif)(?:_[a-z\d_.!-]+)?$/i.test(image.pathname)) {
+            details.productImageURL = image.origin + image.pathname;
+          }
+        } catch { /* 图片缺失不影响同步。 */ }
+      }
+      const lines = [...array(row.firstLine), ...array(row.secondLine), ...array(row.thirdLine)];
+      const nameLabel = /^(?:商品(?:名称|名|标题)?|宝贝(?:名称|名|标题)?)[：:]\s*/;
+      const nameType = /^(?:PRODUCT|ITEM|GOODS)_(?:NAME|TITLE)$/i;
+      const cleanText = line => typeof line?.text === 'string' ? line.text.trim().replace(/\s+/g, ' ') : '';
+      const explicitNames = lines.flatMap(line => {
+        const value = cleanText(line);
+        return nameType.test(line?.type ?? '') || nameLabel.test(value) ? [value.replace(nameLabel, '')] : [];
+      }).filter(Boolean);
+      // 商品图存在时兼容卡片附带的无标签商品文案；多条可能描述时不猜测。
+      const possibleNames = details.productImageURL ? [...array(row.secondLine), ...array(row.thirdLine)].map(cleanText).filter(value =>
+        value.length >= 4 && /\p{L}/u.test(value)
+        && !value.toUpperCase().includes(number)
+        && !/取件|待取|包裹|驿站|快递|站点|物流|到站|已到|入库|出库|派送|运输|签收|代收|配送|联系|电话|手机|运单|收件|寄件|地址|楼栋|号楼|货架|柜机|门店|剩余|尾号|隐私|查询|查看|超时|保管|通知|^\d|\d{6,}/.test(value)) : [];
+      const names = [...new Set(explicitNames.length ? explicitNames : possibleNames)];
+      if (names.length === 1) details.productTitle = Array.from(names[0]).slice(0, 180).join('');
+      result.set(number, details.productTitle || details.productImageURL ? details : null);
+    }
+    return result;
+  }
+
+  function attachProducts(snapshot) {
+    if (snapshot.state !== 'ready' || products.size === 0) return snapshot;
+    const numbers = snapshot.parcels.map(parcel => parcel.trackingNumber.toUpperCase());
+    return {...snapshot, parcels: snapshot.parcels.map((parcel, index) => {
+      const number = numbers[index];
+      const details = numbers.indexOf(number) === numbers.lastIndexOf(number) ? products.get(number) : null;
+      return details ? {...parcel, ...details} : parcel;
+    })};
+  }
+
   function verify(snapshot) {
     if (snapshot.state === 'login_required') return snapshot;
     discardPageSnapshot();
@@ -53,7 +108,7 @@
     // 成功状态只代表 MTOP 传输成功；未知业务响应不能为旧 DOM 或空页背书。
     const confirmedEmpty = count === 0 || query.manifest?.legacyEmpty === true;
     if (query.state === 'ready' && knownManifest && !snapshot.retryable && !countMismatch
-        && (snapshot.state !== 'filtered_empty' || confirmedEmpty)) return snapshot;
+        && (snapshot.state !== 'filtered_empty' || confirmedEmpty)) return attachProducts(snapshot);
     const state = query.state === 'login_required' ? 'login_required'
       : ['error', 'other_tab'].includes(query.state)
         || (query.state === 'ready' && !knownManifest) ? 'error' : 'loading';
@@ -84,7 +139,7 @@
       const fullList = (!options.data.stationCode || options.data.stationCode === 'POINT_0')
         && !options.data.cbntGrpId && !options.data.checkTime && !options.data.createTime;
       const id = ++serial;
-      pending.add(id);outcome = 'loading';manifest = null;
+      pending.add(id);outcome = 'loading';manifest = null;products = new Map();
       let settled = false;
       function finish(response) {
         if (settled) return;
@@ -128,6 +183,7 @@
               : !Array.isArray(components) && Number.isInteger(legacyCount) && legacyCount <= 10000 ? legacyCount : null};
           if (body?.success === false) outcome = 'error';
           else if ((active && active !== 'PENDING_PICKUP') || requestedTab !== 'PENDING_PICKUP') outcome = 'other_tab';
+          else if (fullList) products = pickupProducts(pendingGroups, Array.isArray(components) ? null : groups);
         }
         discardPageSnapshot();
         completedAt = Date.now();

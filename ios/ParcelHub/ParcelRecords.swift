@@ -34,6 +34,10 @@ struct Parcel: Codable, Identifiable {
     var collectionConfirmedBySync: Bool? = nil
     var arrivedOn: String? = nil
     var note: String? = nil
+    var productTitle: String? = nil
+    var productImageURL: String? = nil
+
+    var displayTitle: String { productTitle ?? title }
 
     var isCollected: Bool { collectedAt != nil }
     var hasSMS: Bool { !(smsOriginal ?? "").isEmpty }
@@ -105,6 +109,8 @@ enum ParcelIdentity {
                 for credential in parcel.pickupCredentials { result[index].attach(credential) }
                 result[index].addedAt = min(result[index].addedAt, parcel.addedAt)
                 if (result[index].note ?? "").isEmpty { result[index].note = parcel.note }
+                result[index].productTitle = result[index].productTitle ?? parcel.productTitle
+                result[index].productImageURL = result[index].productImageURL ?? parcel.productImageURL
                 result[index].awaitingArrival = (result[index].awaitingArrival == true && parcel.awaitingArrival == true)
                 if result[index].arrivedOn == nil && text(result[index].station) == text(parcel.station) {
                     result[index].arrivedOn = parcel.arrivedOn
@@ -120,7 +126,10 @@ enum ParcelIdentity {
                     result[index].smsOriginal = parcel.smsOriginal; result[index].smsSender = parcel.smsSender; result[index].smsImportedAt = parcel.smsImportedAt
                     result[index].smsFingerprint = parcel.smsFingerprint ?? parcel.smsOriginal.map { fingerprint($0) }
                 }
-                if result[index].deletedAt != nil { result[index].smsOriginal = nil; result[index].smsSender = nil; result[index].smsImportedAt = nil }
+                if result[index].deletedAt != nil {
+                    result[index].smsOriginal = nil; result[index].smsSender = nil; result[index].smsImportedAt = nil
+                    result[index].productTitle = nil; result[index].productImageURL = nil
+                }
             } else { result.append(parcel) }
         }
         return result
@@ -158,6 +167,8 @@ struct OfficialParcelRead: Codable, Equatable {
     var carrier: String
     var trackingNumber: String
     var arrivalDaysAgo: Int? = nil
+    var productTitle: String? = nil
+    var productImageURL: String? = nil
 }
 
 enum ParcelArrival {
@@ -344,6 +355,8 @@ struct ParcelUndo {
                 result[index].smsSender = old.smsSender
                 result[index].smsImportedAt = old.smsImportedAt
                 result[index].smsFingerprint = old.smsFingerprint
+                result[index].productTitle = old.productTitle
+                result[index].productImageURL = old.productImageURL
             }
             restored += 1
         }

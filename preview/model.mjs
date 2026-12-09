@@ -152,6 +152,8 @@ export function coalesceParcels(records) {
     let merged=result[index];for(const credential of pickupCredentials(p))merged=attachCredential(merged,credential);
     merged.addedAt=Date.parse(merged.addedAt)<Date.parse(p.addedAt)?merged.addedAt:p.addedAt;
     if(!merged.note)merged.note=p.note;
+    if(!merged.productTitle&&p.productTitle)merged.productTitle=p.productTitle;
+    if(!merged.productImageURL&&p.productImageURL)merged.productImageURL=p.productImageURL;
     merged.awaitingArrival=merged.awaitingArrival===true&&p.awaitingArrival===true;
     if(!merged.arrivedOn&&identityText(merged.station)===identityText(p.station))merged.arrivedOn=p.arrivedOn;
     if(p.collectedAt&&(!merged.collectedAt||Date.parse(p.collectedAt)>=Date.parse(merged.collectedAt))){merged.collectedAt=p.collectedAt;merged.collectionConfirmedBySync=p.collectionConfirmedBySync;}
@@ -159,7 +161,7 @@ export function coalesceParcels(records) {
     merged.deletedAt=merged.deletedAt||p.deletedAt;
     merged.smsFingerprint=merged.smsFingerprint||p.smsFingerprint||(p.smsOriginal?smsFingerprint(p.smsOriginal):null);
     if(p.smsOriginal&&(!merged.smsOriginal||Date.parse(p.smsImportedAt)>Date.parse(merged.smsImportedAt)))Object.assign(merged,{smsOriginal:p.smsOriginal,smsSender:p.smsSender,smsImportedAt:p.smsImportedAt,smsFingerprint:p.smsFingerprint||smsFingerprint(p.smsOriginal)});
-    if(merged.deletedAt)Object.assign(merged,{smsOriginal:null,smsSender:null,smsImportedAt:null});
+    if(merged.deletedAt)Object.assign(merged,{smsOriginal:null,smsSender:null,smsImportedAt:null,productTitle:null,productImageURL:null});
     result[index]=merged;
   }return result;
 }
@@ -201,7 +203,7 @@ export function addTracking(state,input){
 }
 export function filterWatching(state){return state.parcels.filter(p=>!p.isDemo&&!p.deletedAt&&!p.collectedAt&&p.awaitingArrival===true);}
 export function deleteCollected(state,id){
-  return {...state,parcels:state.parcels.map(p=>p.id===id&&p.collectedAt?{...p,deletedAt:new Date().toISOString(),smsFingerprint:p.smsFingerprint||(p.smsOriginal?smsFingerprint(p.smsOriginal):null),smsOriginal:null,smsSender:null,smsImportedAt:null}:p)};
+  return {...state,parcels:state.parcels.map(p=>p.id===id&&p.collectedAt?{...p,deletedAt:new Date().toISOString(),smsFingerprint:p.smsFingerprint||(p.smsOriginal?smsFingerprint(p.smsOriginal):null),smsOriginal:null,smsSender:null,smsImportedAt:null,productTitle:null,productImageURL:null}:p)};
 }
 export function toggleCollected(state, id) {
   return { ...state, parcels: state.parcels.map(p => p.id === id && !p.deletedAt ? { ...p, collectedAt: p.collectedAt ? null : new Date().toISOString(), manualPendingOverride: p.collectedAt ? true : null, collectionConfirmedBySync: null } : p) };
@@ -210,7 +212,7 @@ export function toggleCollected(state, id) {
 export function filterParcels(state, providers, { collected = false, providerID = 'all', search = '' } = {}) {
   const term = search.trim().toLocaleLowerCase();
   return state.parcels.filter(p => !p.deletedAt && Boolean(p.collectedAt) === collected && (collected || (p.awaitingArrival!==true && (p.manualPendingOverride===true || (pickupCredentials(p).some(c=>c.source.endsWith('-web')) ? pickupCredentials(p).some(c=>c.source.endsWith('-web')&&c.isCurrent) : p.inLatestOfficialSnapshot !== false)))) && (providerID === 'all' || p.providerID === providerID) &&
-    (!term || [p.title, p.note || '', p.station, state.stationPreferences?.[p.station]?.alias || '', p.pickupCode, p.trackingNumber, p.carrier, providers.find(s => s.id === p.providerID)?.name || '']
+    (!term || [p.title, p.productTitle || '', p.note || '', p.station, state.stationPreferences?.[p.station]?.alias || '', p.pickupCode, p.trackingNumber, p.carrier, providers.find(s => s.id === p.providerID)?.name || '']
       .join(' ').toLocaleLowerCase().includes(term)));
 }
 
@@ -270,6 +272,12 @@ export function mergeOfficialSnapshot(state, snapshot) {
     let incoming={...previous,...row,title,id:previous?.id||crypto.randomUUID(),addedAt:previous?.addedAt||importedAt,collectedAt:previous?.collectedAt||null,isDemo:false,
       arrivedOn:(identityText(previous?.station)===identityText(row.station)?previous?.arrivedOn:null)||arrivalDay(row.arrivalDaysAgo,snapshot.readAt),
       providerID:'taobao',source:'taobao-web',lastReadAt:snapshot.readAt,inLatestOfficialSnapshot:true,awaitingArrival:false};
+    for(const key of ['productTitle','productImageURL']){
+      const value=row[key]??previous?.[key];
+      if(incoming.deletedAt)incoming[key]=null;
+      else if(value!=null)incoming[key]=value;
+      else delete incoming[key];
+    }
     incoming=attachCredential(incoming,{providerID:'taobao',station:row.station,pickupCode:row.pickupCode,source:'taobao-web',isCurrent:true,lastSeenAt:snapshot.readAt});
     if(index>=0)parcels[index]=incoming;else parcels.unshift(incoming);
   }

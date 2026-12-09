@@ -196,7 +196,7 @@ struct PackagesView: View {
 
     private var displayed: [Parcel] {
         let source = store.pending
-        return source.filter { search.isEmpty || [$0.title, $0.note ?? "", $0.station, store.stationName($0.station), $0.pickupCode, $0.trackingNumber, $0.carrier, store.provider($0.providerID)?.name ?? ""].joined(separator: " ").localizedCaseInsensitiveContains(search) }
+        return source.filter { search.isEmpty || [$0.displayTitle, $0.title, $0.note ?? "", $0.station, store.stationName($0.station), $0.pickupCode, $0.trackingNumber, $0.carrier, store.provider($0.providerID)?.name ?? ""].joined(separator: " ").localizedCaseInsensitiveContains(search) }
     }
 
     private var displayedWatching: [Parcel] {
@@ -378,14 +378,33 @@ struct ParcelCard: View {
             }
         }.font(.caption).foregroundStyle(.secondary)
     }
+    @ViewBuilder private var carrierMark: some View {
+        if let asset = CarrierBrand.asset(for: parcel.carrier) {
+            BrandMark(asset: asset, fallback: "shippingbox", label: parcel.carrier, size: 40)
+        } else if let provider = store.provider(parcel.providerID) {
+            ProviderMark(provider: provider, size: 40)
+        }
+    }
+    @ViewBuilder private var parcelMark: some View {
+        if let url = parcel.productImageURL.flatMap({ URL(string: $0) }) {
+            AsyncImage(url: url) { phase in
+                if let image = phase.image {
+                    image.resizable().scaledToFill().frame(width: 40, height: 40)
+                        .clipShape(RoundedRectangle(cornerRadius: 10)).accessibilityHidden(true)
+                } else {
+                    carrierMark
+                }
+            }
+        } else {
+            carrierMark
+        }
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                if let asset = CarrierBrand.asset(for: parcel.carrier) {
-                    BrandMark(asset: asset, fallback: "shippingbox", label: parcel.carrier, size: 40)
-                } else if let provider = store.provider(parcel.providerID) { ProviderMark(provider: provider, size: 40) }
+                parcelMark
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(parcel.title).font(largeText ? .headline : .subheadline.weight(.semibold)).lineLimit(2)
+                    Text(parcel.displayTitle).font(largeText ? .headline : .subheadline.weight(.semibold)).lineLimit(2)
                         .onTapGesture { showingNote = true }.accessibilityAddTraits(.isButton).accessibilityHint("编辑备注")
                     metadata
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -693,7 +712,7 @@ struct CollectedParcelsView: View {
     @State private var search = ""
     @State private var openDeletionID: UUID?
     private var records: [Parcel] {
-        store.collected.filter { search.isEmpty || [$0.title, $0.note ?? "", $0.station, store.stationName($0.station), $0.pickupCode, $0.carrier, $0.trackingNumber].joined(separator: " ").localizedCaseInsensitiveContains(search) }
+        store.collected.filter { search.isEmpty || [$0.displayTitle, $0.title, $0.note ?? "", $0.station, store.stationName($0.station), $0.pickupCode, $0.carrier, $0.trackingNumber].joined(separator: " ").localizedCaseInsensitiveContains(search) }
             .sorted { ($0.collectedAt ?? .distantPast) > ($1.collectedAt ?? .distantPast) }
     }
     private var days: [Date] {

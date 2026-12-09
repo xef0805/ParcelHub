@@ -17,7 +17,7 @@ struct SMSCredentialListView: View {
                     List(records) { parcel in
                         NavigationLink { SMSCredentialView(parcelID: parcel.id) } label: {
                             VStack(alignment: .leading, spacing: 6) {
-                                Text(parcel.title).font(.headline)
+                                Text(parcel.displayTitle).font(.headline)
                                 Text(parcel.station).font(.caption).foregroundStyle(.secondary)
                                 Text(parcel.pickupCode).font(.system(.body, design: .monospaced))
                             }.padding(.vertical, 6)

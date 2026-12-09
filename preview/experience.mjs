@@ -23,7 +23,7 @@ export function parcelAction(state, ids, kind, station) {
 export function undoParcelAction(state,receipt) {
   let restored=0;
   const keys=receipt.kind==='delete'?['deletedAt','collectedAt']:['deletedAt','collectedAt','manualPendingOverride','collectionConfirmedBySync'];
-  const fields=receipt.kind==='delete'?['deletedAt','smsOriginal','smsSender','smsImportedAt','smsFingerprint']:['collectedAt','manualPendingOverride','collectionConfirmedBySync'];
+  const fields=receipt.kind==='delete'?['deletedAt','smsOriginal','smsSender','smsImportedAt','smsFingerprint','productTitle','productImageURL']:['collectedAt','manualPendingOverride','collectionConfirmedBySync'];
   const oldPending=new Set(filterParcels({parcels:receipt.before},[]).map(p=>p.id));
   const parcels=state.parcels.map(current=>{
     const old=receipt.before.find(p=>p.id===current.id),after=receipt.after.find(p=>p.id===current.id);

@@ -63,6 +63,18 @@ struct OfficialSnapshotTests {
         precondition(ParcelNaming.nextTitle(in: first, date: now).hasSuffix("包裹2号"))
         let renamedAgain = try OfficialSnapshotMerge.applying(snapshot, to: first, now: now)
         precondition(renamedAgain[0].title == first[0].title)
+        var productSnapshot = snapshot
+        productSnapshot.parcels[0].productTitle = "无线机械键盘"
+        productSnapshot.parcels[0].productImageURL = "https://img.alicdn.com/bao/uploaded/i1/123456789/O1CN0product.jpg"
+        var numbered = first[0]
+        numbered.note = "记得带取件袋"
+        let enriched = try OfficialSnapshotMerge.applying(productSnapshot, to: [numbered], now: now)
+        precondition(enriched[0].id == numbered.id && enriched[0].title == numbered.title && enriched[0].note == numbered.note)
+        precondition(enriched[0].displayTitle == productSnapshot.parcels[0].productTitle)
+        let persistedGoods = try JSONDecoder().decode(Parcel.self, from: JSONEncoder().encode(enriched[0]))
+        let refreshedGoods = try OfficialSnapshotMerge.applying(snapshot, to: [persistedGoods], now: now)
+        precondition(refreshedGoods[0].displayTitle == "无线机械键盘")
+        precondition(refreshedGoods[0].productImageURL == productSnapshot.parcels[0].productImageURL)
         var watched = Parcel(id: UUID(), title: "单号导入测试", providerID: "manual", station: "", pickupCode: "", carrier: row.carrier,
                              trackingNumber: row.trackingNumber, addedAt: now, isDemo: false, source: "tracking")
         watched.awaitingArrival = true
