@@ -11,6 +11,13 @@
   let manifest = null;
   let products = new Map();
   let removedSnapshot = false;
+  const nameLabel = /^(?:商品(?:名称|名|标题)?|宝贝(?:名称|名|标题)?)[：:]\s*/;
+  const nameType = /^(?:PRODUCT|ITEM|GOODS)_(?:NAME|TITLE)$/i;
+  const cleanText = value => typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
+  const uniqueValue = values => {
+    const unique = [...new Set(values.filter(Boolean))];
+    return unique.length === 1 ? unique[0] : undefined;
+  };
   function discardPageSnapshot() {
     // 官方 FCC 把旧 DOM 盖在实时页面上，原本依赖 jstracker.fsp 才移除。
     const snapshot = document.getElementById?.('fcc-snapshot-placeholder');
@@ -20,11 +27,13 @@
       window.localStorage?.removeItem('fcc-cache--' + location.pathname);
     } catch { /* 存储不可用不影响官方请求或清单读取。 */ }
   }
-  function pageText() {
+  function livePage() {
     discardPageSnapshot();
-    const livePage = document.getElementById?.('ice-container');
+    return document.getElementById?.('ice-container') || document.body;
+  }
+  function pageText() {
     // 即使实时主体尚为空，也不回退读取主体外的旧快照。
-    return (livePage || document.body)?.innerText || '';
+    return livePage()?.innerText || '';
   }
   discardPageSnapshot();
   document.addEventListener('DOMContentLoaded', discardPageSnapshot);
@@ -33,6 +42,32 @@
     state: pending.size || (outcome === 'ready' && Date.now() - completedAt < 500) ? 'loading' : outcome,
     serial, completedAt, manifest, removedSnapshot
   });
+  function productImage(value) {
+    if (typeof value !== 'string' || value.length > 2048) return;
+    try {
+      const image = new URL(value.startsWith('//') ? 'https:' + value : value);
+      // 承运商标记和页面装饰图不走商家上传图片路径。
+      if (image.protocol === 'https:' && !image.username && !image.password && !image.port
+          && /^[a-z0-9]+\.alicdn\.com$/.test(image.hostname)
+          && /^\/(?:bao\/uploaded\/)?(?:i[1-4]\/){1,2}\d{5,}\/[a-z\d_.!,%-]+\.(?:jpe?g|png|webp|avif)(?:_[a-z\d_.!-]+)?$/i.test(image.pathname)) {
+        return image.origin + image.pathname;
+      }
+    } catch { /* 图片缺失不影响同步。 */ }
+  }
+
+  function productName(lines, number, hasProductImage) {
+    const explicitlyNamed = lines.map(line => {
+      const value = cleanText(line.text);
+      return nameType.test(line.type ?? '') || nameLabel.test(value) ? value.replace(nameLabel, '') : '';
+    });
+    if (explicitlyNamed.some(Boolean)) return uniqueValue(explicitlyNamed);
+    if (!hasProductImage) return;
+    const descriptions = lines.filter(line => line.description).map(line => cleanText(line.text)).filter(value =>
+      value.length >= 4 && /\p{L}/u.test(value) && !value.toUpperCase().includes(number)
+      && !/取件|待取|包裹|驿站|快递|站点|物流|到站|已到|入库|出库|派送|运输|签收|代收|配送|联系|电话|手机|运单|收件|寄件|地址|楼栋|号楼|货架|柜机|门店|剩余|尾号|隐私|查询|查看|超时|保管|通知|[*＊•]|^\d|\d{6,}|^[A-Z0-9]{1,4}-[A-Z0-9]{1,4}-[A-Z0-9]{1,12}$/i.test(value));
+    return uniqueValue(descriptions);
+  }
+
   function pickupProducts(pendingGroups, legacyGroups) {
     const array = value => Array.isArray(value) ? value : [];
     // 官方待取分组的包裹卡片；同页推荐商品不在这些分组中。
@@ -45,46 +80,68 @@
       const number = typeof row?.waybillNo === 'string' ? row.waybillNo.trim().toUpperCase() : '';
       if (!/^[A-Z0-9]{6,40}$/.test(number)) continue;
       if (result.has(number)) { result.set(number, null); continue; }
-      const details = {};
-      // picUrl 也可能是承运商图标，只收商品 CDN 的上传图片路径。
-      if (typeof row.picUrl === 'string' && row.picUrl.length <= 2048) {
-        try {
-          const image = new URL(row.picUrl.startsWith('//') ? 'https:' + row.picUrl : row.picUrl);
-          if (image.protocol === 'https:' && !image.username && !image.password && !image.port
-              && /^[a-z0-9]+\.alicdn\.com$/.test(image.hostname)
-              && /^\/(?:bao\/uploaded\/)?(?:i[1-4]\/){1,2}\d{5,}\/[a-z\d_.!,%-]+\.(?:jpe?g|png|webp|avif)(?:_[a-z\d_.!-]+)?$/i.test(image.pathname)) {
-            details.productImageURL = image.origin + image.pathname;
-          }
-        } catch { /* 图片缺失不影响同步。 */ }
-      }
-      const lines = [...array(row.firstLine), ...array(row.secondLine), ...array(row.thirdLine)];
-      const nameLabel = /^(?:商品(?:名称|名|标题)?|宝贝(?:名称|名|标题)?)[：:]\s*/;
-      const nameType = /^(?:PRODUCT|ITEM|GOODS)_(?:NAME|TITLE)$/i;
-      const cleanText = line => typeof line?.text === 'string' ? line.text.trim().replace(/\s+/g, ' ') : '';
-      const explicitNames = lines.flatMap(line => {
-        const value = cleanText(line);
-        return nameType.test(line?.type ?? '') || nameLabel.test(value) ? [value.replace(nameLabel, '')] : [];
-      }).filter(Boolean);
-      // 商品图存在时兼容卡片附带的无标签商品文案；多条可能描述时不猜测。
-      const possibleNames = details.productImageURL ? [...array(row.secondLine), ...array(row.thirdLine)].map(cleanText).filter(value =>
-        value.length >= 4 && /\p{L}/u.test(value)
-        && !value.toUpperCase().includes(number)
-        && !/取件|待取|包裹|驿站|快递|站点|物流|到站|已到|入库|出库|派送|运输|签收|代收|配送|联系|电话|手机|运单|收件|寄件|地址|楼栋|号楼|货架|柜机|门店|剩余|尾号|隐私|查询|查看|超时|保管|通知|^\d|\d{6,}/.test(value)) : [];
-      const names = [...new Set(explicitNames.length ? explicitNames : possibleNames)];
-      if (names.length === 1) details.productTitle = Array.from(names[0]).slice(0, 180).join('');
-      result.set(number, details.productTitle || details.productImageURL ? details : null);
+      const image = productImage(row.picUrl);
+      const descriptions = [...array(row.secondLine), ...array(row.thirdLine)].map(line => ({...line, description: true}));
+      const firstLine = array(row.firstLine).filter(Boolean);
+      const title = productName([...firstLine, ...descriptions], number, image);
+      result.set(number, {title, image});
     }
     return result;
   }
 
+  function visibleCards() {
+    const cards = new Map();
+    for (const card of livePage()?.querySelectorAll?.('[id^="package-"]') ?? []) {
+      if (!card.getClientRects().length || card.closest('[hidden], [aria-hidden="true"]')) continue;
+      const number = card.id.slice('package-'.length).toUpperCase();
+      cards.set(number, cards.has(number) ? null : card);
+    }
+    return cards;
+  }
+
+  function cardProducts(card, parcel, number) {
+    const text = card.innerText || '';
+    if (!parcel.pickupCode || !text.includes(parcel.pickupCode)) return {};
+    // 查找与运单和取件码对应的卡片内部图片，不读取推荐列表或详情弹窗。
+    const images = [...card.querySelectorAll('img')].filter(image => image.getClientRects().length
+      && !image.closest('[hidden], [aria-hidden="true"]'));
+    const thumbnails = images.map(element => ({
+      url: productImage(element.currentSrc) || productImage(element.getAttribute('src'))
+        || productImage(element.getAttribute('data-src')),
+      alt: element.getAttribute('alt')
+    }));
+    const image = uniqueValue(thumbnails.map(thumbnail => thumbnail.url));
+    const descriptionNodes = '[class*="subLineText--"], [class*="bottomLine--"]';
+    const descriptions = [...card.querySelectorAll(descriptionNodes)]
+      .filter(line => line.getClientRects().length && !line.closest('[hidden], [aria-hidden="true"]'))
+      .flatMap(line => line.innerText?.split(/\r?\n/) ?? []);
+    if (image) descriptions.push(...thumbnails.filter(thumbnail => thumbnail.url === image && !/^(?:商品|宝贝)?(?:图片|图|缩略图)$/.test(thumbnail.alt ?? ''))
+      .map(thumbnail => thumbnail.alt));
+    const labels = text.split(/\r?\n/).filter(line => nameLabel.test(line.trim()));
+    const lines = [...descriptions.map(text => ({text, description: true})), ...labels.map(text => ({text}))];
+    return {image, title: productName(lines, number, image)};
+  }
+
   function attachProducts(snapshot) {
-    if (snapshot.state !== 'ready' || products.size === 0) return snapshot;
+    if (snapshot.state !== 'ready' || !snapshot.parcels.length) return snapshot;
+    const cards = visibleCards();
+    if (!cards.size && !products.size) return snapshot;
     const numbers = snapshot.parcels.map(parcel => parcel.trackingNumber.toUpperCase());
-    return {...snapshot, parcels: snapshot.parcels.map((parcel, index) => {
+    let enriched = false;
+    const parcels = snapshot.parcels.map((parcel, index) => {
       const number = numbers[index];
-      const details = numbers.indexOf(number) === numbers.lastIndexOf(number) ? products.get(number) : null;
-      return details ? {...parcel, ...details} : parcel;
-    })};
+      if (numbers.indexOf(number) !== numbers.lastIndexOf(number)) return parcel;
+      const card = cards.get(number);
+      const visible = card ? cardProducts(card, parcel, number) : {};
+      const response = products.get(number);
+      const title = visible.title ?? response?.title;
+      const image = visible.image ?? response?.image;
+      if (!title && !image) return parcel;
+      enriched = true;
+      return {...parcel, ...(title ? {productTitle: Array.from(title).slice(0, 180).join('')} : {}),
+        ...(image ? {productImageURL: image} : {})};
+    });
+    return enriched ? {...snapshot, parcels} : snapshot;
   }
 
   function verify(snapshot) {

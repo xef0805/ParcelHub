@@ -1288,9 +1288,12 @@ final class OfficialPickupSession: NSObject, ObservableObject, WKNavigationDeleg
           const freshness = window.__tutuTaobaoFreshness;
           const text = freshness ? freshness.pageText() : (document.body ? document.body.innerText : '');
           const snapshot = (\(reader))(text);
+          const verified = freshness?.verify(snapshot);
           return JSON.stringify({query: freshness?.read() ?? {state: 'missing'},
             page: snapshot.diagnostics, parsedState: snapshot.state,
-            verifiedState: freshness?.verify(snapshot).state ?? 'missing', message: snapshot.message});
+            verifiedState: verified?.state ?? 'missing', message: snapshot.message,
+            products: {names: verified?.parcels.filter(p => p.productTitle).length ?? 0,
+              thumbnails: verified?.parcels.filter(p => p.productImageURL).length ?? 0}});
         })()
         """
         webView.evaluateJavaScript(script) { [weak self] value, error in

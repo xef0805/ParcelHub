@@ -473,6 +473,40 @@ test('物流图标、重复运单和失效响应不能导入商品资料，商�
   assert.equal(verify(snapshot).parcels.length, 0);
 });
 
+test('响应未返回商品资料时，从已核对取件码的可见淘宝卡片读取商品', async () => {
+  const liveText = staleCard.replace('中通 TESTZTO00001', '无线机械键盘\n中通 TESTZTO00001');
+  const snapshot = parsePage(liveText);
+  const number = snapshot.parcels[0].trackingNumber;
+  const pickupCode = snapshot.parcels[0].pickupCode;
+  const productImageURL = 'https://img.alicdn.com/bao/uploaded/i2/123456789/O1CN0product.jpg_100x100.jpg';
+  const visible = {getClientRects: () => [1], closest: () => null};
+  const thumbnail = {...visible, currentSrc: '', getAttribute: name => name === 'data-src' ? productImageURL : null};
+  const logo = {...visible, currentSrc: 'https://gw.alicdn.com/imgextra/i1/carrier.png', getAttribute: () => null};
+  const row = {...visible, id: 'package-' + number.toLowerCase(),
+    innerText: [pickupCode, '今天到站', '无线机械键盘', '中通 ' + number].join('\n'),
+    querySelectorAll: selector => selector === 'img' ? [logo, thumbnail]
+      : ['今天到站', '无线机械键盘', '中通 ' + number].map(innerText => ({...visible, innerText}))};
+  const other = {...row, id: 'package-TESTZTO00002'};
+  const cards = [row, other];
+  const page = {nodes: {'ice-container': {innerText: liveText, querySelectorAll: () => cards}}};
+  const response = emptyManifest();
+  response.data.data.componentList[0].data[0].count = 1;
+  const h = setup(() => Promise.resolve(response), pendingPath, page);
+  const verify = h.window.__tutuTaobaoFreshness.verify;
+  assert.equal(verify(snapshot).state, 'loading');
+  await h.window.lib.mtop.request({api, data: {}});await tick();h.advance(500);
+  const enriched = verify(snapshot);
+  assert.equal(enriched.parcels[0].productTitle, '无线机械键盘');
+  assert.equal(enriched.parcels[0].productImageURL, productImageURL);
+  assert.equal(enriched.parcels[0].pickupCode, pickupCode);
+  cards.push({...row});
+  assert.equal(verify(snapshot).parcels[0].productImageURL, undefined);
+  cards.pop();
+  row.innerText = row.innerText.replace(pickupCode, '99-99-9999');
+  assert.equal(verify(snapshot).parcels[0].productTitle, undefined);
+  assert.equal(verify(snapshot).parcels[0].productImageURL, undefined);
+});
+
 test('只移除当前待取页的 FCC 首屏快照，实时主体为空也不读取旧快照', () => {
   const key = 'fcc-cache--' + pendingPath;
   const values = new Map([[key, 'PRIVATE_OLD_HTML'], ['other-page-cache', 'KEEP'], ['login-state', 'KEEP']]);
