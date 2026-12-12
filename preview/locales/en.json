@@ -244,6 +244,7 @@
   "涂涂取件 0.7.1 · 本地开发预览": "Tutu Pickup 0.7.1 · Local preview",
   "在路上 · %lld": "On the way · %lld",
   "%lld 个取件地点": "%lld pickup locations",
+  "%lld 件": "%lld parcels",
   "上次同步 %@ · 可下拉刷新": "Last synced %@ · Pull down to refresh",
   "官方清单更新于 %@": "Official list updated %@",
   "‹ 设置": "‹ Settings",

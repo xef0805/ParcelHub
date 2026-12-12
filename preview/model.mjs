@@ -209,11 +209,21 @@ export function toggleCollected(state, id) {
   return { ...state, parcels: state.parcels.map(p => p.id === id && !p.deletedAt ? { ...p, collectedAt: p.collectedAt ? null : new Date().toISOString(), manualPendingOverride: p.collectedAt ? true : null, collectionConfirmedBySync: null } : p) };
 }
 
-export function filterParcels(state, providers, { collected = false, providerID = 'all', search = '' } = {}) {
+const compactNumber = value => identityText(value).replace(/[-‐‑‒–—−]/g, '');
+
+export function matchesSearch(parcel, search, stationAlias = '', providerName = '') {
   const term = search.trim().toLocaleLowerCase();
+  if (!term) return true;
+  const fields = [parcel.title, parcel.productTitle, parcel.note, parcel.station, stationAlias, parcel.carrier, providerName];
+  if (fields.some(field => field?.toLocaleLowerCase().includes(term))) return true;
+  const number = compactNumber(term);
+  return !!number && (compactNumber(parcel.pickupCode).includes(number) || compactNumber(parcel.trackingNumber).includes(number)
+    || pickupCredentials(parcel).some(c => c.isCurrent && compactNumber(c.pickupCode).includes(number)));
+}
+
+export function filterParcels(state, providers, { collected = false, providerID = 'all', search = '' } = {}) {
   return state.parcels.filter(p => !p.deletedAt && Boolean(p.collectedAt) === collected && (collected || (p.awaitingArrival!==true && (p.manualPendingOverride===true || (pickupCredentials(p).some(c=>c.source.endsWith('-web')) ? pickupCredentials(p).some(c=>c.source.endsWith('-web')&&c.isCurrent) : p.inLatestOfficialSnapshot !== false)))) && (providerID === 'all' || p.providerID === providerID) &&
-    (!term || [p.title, p.productTitle || '', p.note || '', p.station, state.stationPreferences?.[p.station]?.alias || '', p.pickupCode, p.trackingNumber, p.carrier, providers.find(s => s.id === p.providerID)?.name || '']
-      .join(' ').toLocaleLowerCase().includes(term)));
+    (!search || matchesSearch(p, search, state.stationPreferences?.[p.station]?.alias, providers.find(s => s.id === p.providerID)?.name)));
 }
 
 export function validateSavedState(value, catalog) {
@@ -236,7 +246,7 @@ export function validateSavedState(value, catalog) {
     if (!p || !['id', 'title', 'station', 'pickupCode', 'carrier', 'trackingNumber', 'addedAt'].every(k => typeof p[k] === 'string') ||
         !ids.has(p.providerID) || typeof p.isDemo !== 'boolean' || parcelIDs.has(p.id) ||
         !(p.collectedAt === null || typeof p.collectedAt === 'string')) throw new Error('包裹记录损坏');
-    for (const key of ['smsOriginal','smsSender','smsImportedAt','smsFingerprint','deletedAt','arrivedOn','note']) {
+    for (const key of ['smsOriginal','smsSender','smsImportedAt','smsFingerprint','deletedAt','arrivedOn','note','productTitle','productImageURL']) {
       if (p[key] !== undefined && p[key] !== null && typeof p[key] !== 'string') throw new Error('短信记录损坏');
     }
     if(p.awaitingArrival!==undefined&&p.awaitingArrival!==null&&typeof p.awaitingArrival!=='boolean')throw new Error('包裹状态损坏');

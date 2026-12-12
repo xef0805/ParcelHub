@@ -173,6 +173,19 @@ private func launchCredential(_ provider: PickupProvider, store: ParcelStore, op
     } catch { if !Task.isCancelled { fallback(AppServiceIssue.from(error).message) } }
 }
 
+private struct StationParcelCount: View {
+    let count: Int
+    var body: some View {
+        if count > 1 {
+            Text(verbatim: String(count))
+                .font(.caption.weight(.semibold)).monospacedDigit()
+                .foregroundStyle(Palette.blue).padding(.horizontal, 7).padding(.vertical, 3)
+                .background(Palette.blue.opacity(0.11), in: Capsule()).fixedSize()
+                .accessibilityLabel(Text("\(count) 件"))
+        }
+    }
+}
+
 struct PackagesView: View {
     @EnvironmentObject private var store: ParcelStore
     @State private var search = ""
@@ -195,12 +208,12 @@ struct PackagesView: View {
     @ScaledMetric(relativeTo: .body) private var importHeight: CGFloat = 96
 
     private var displayed: [Parcel] {
-        let source = store.pending
-        return source.filter { search.isEmpty || [$0.displayTitle, $0.title, $0.note ?? "", $0.station, store.stationName($0.station), $0.pickupCode, $0.trackingNumber, $0.carrier, store.provider($0.providerID)?.name ?? ""].joined(separator: " ").localizedCaseInsensitiveContains(search) }
+        store.pending.filter { search.isEmpty || $0.matchesSearch(search, stationAlias: store.stationName($0.station),
+                                                                 providerName: store.provider($0.providerID)?.name ?? "") }
     }
 
     private var displayedWatching: [Parcel] {
-        store.watching.filter { search.isEmpty || [$0.title, $0.trackingNumber, $0.carrier].joined(separator: " ").localizedCaseInsensitiveContains(search) }
+        store.watching.filter { $0.matchesSearch(search) }
     }
 
     private func openCredential(_ provider: PickupProvider) {
@@ -264,10 +277,12 @@ struct PackagesView: View {
                         }.font(.caption).foregroundStyle(.secondary)
                     }
                     Text("待取清单").font(.title2.bold())
-                    if displayed.isEmpty {
+                    let visible = displayed
+                    if visible.isEmpty {
                         ContentUnavailableView(LocalizedStringKey(search.isEmpty ? "暂无本地待取包裹" : "没有匹配的记录"), systemImage: "shippingbox", description: Text(LocalizedStringKey(search.isEmpty ? "登录淘宝后在前台自动检查；短信件可点“手动导入包裹”。" : "试试其他取件码、快递公司或地点。")))
                     }
-                    ForEach(store.sortedStations(displayed.map(\.station)), id: \.self) { station in
+                    ForEach(store.sortedStations(visible.map(\.station)), id: \.self) { station in
+                        let rows = visible.filter { $0.station == station }
                         VStack(alignment: .leading, spacing: 12) {
                             HStack {
                                 Menu {
@@ -277,6 +292,7 @@ struct PackagesView: View {
                                     HStack(spacing: 5) {
                                         if store.stationPreferences[station]?.pinned == true { Image(systemName: "pin.fill").font(.caption) }
                                         Text(store.stationName(station)).font(largeText ? .title2.bold() : .title3.bold())
+                                        StationParcelCount(count: rows.count)
                                         Image(systemName: "chevron.down").font(.caption2)
                                     }.frame(minHeight: 44).contentShape(Rectangle()).foregroundStyle(.primary)
                                 }.accessibilityHint("地点管理与批量取件")
@@ -293,7 +309,7 @@ struct PackagesView: View {
                                 }
                                 .fixedSize(horizontal: true, vertical: false).disabled(launching)
                             }.foregroundStyle(Palette.blue)
-                            ForEach(displayed.filter { $0.station == station }) { parcel in
+                            ForEach(rows) { parcel in
                                 ParcelCard(parcel: parcel)
                             }
                         }
@@ -712,7 +728,8 @@ struct CollectedParcelsView: View {
     @State private var search = ""
     @State private var openDeletionID: UUID?
     private var records: [Parcel] {
-        store.collected.filter { search.isEmpty || [$0.displayTitle, $0.title, $0.note ?? "", $0.station, store.stationName($0.station), $0.pickupCode, $0.carrier, $0.trackingNumber].joined(separator: " ").localizedCaseInsensitiveContains(search) }
+        store.collected.filter { search.isEmpty || $0.matchesSearch(search, stationAlias: store.stationName($0.station),
+                                                                   providerName: store.provider($0.providerID)?.name ?? "") }
             .sorted { ($0.collectedAt ?? .distantPast) > ($1.collectedAt ?? .distantPast) }
     }
     private var days: [Date] {
@@ -725,10 +742,14 @@ struct CollectedParcelsView: View {
                 let daily = records.filter { Calendar.current.isDate($0.collectedAt ?? .distantPast, inSameDayAs: day) }
                 Section {
                     ForEach(Array(Set(daily.map(\.station))).sorted(), id: \.self) { station in
-                        Text(store.stationName(station)).font(.headline).foregroundStyle(Palette.blue)
+                        let rows = daily.filter { $0.station == station }
+                        HStack(spacing: 6) {
+                            Text(store.stationName(station)).font(.headline).foregroundStyle(Palette.blue)
+                            StationParcelCount(count: rows.count)
+                        }.accessibilityElement(children: .combine)
                             .listRowInsets(EdgeInsets(top: 20, leading: 12, bottom: 10, trailing: 12))
                             .listRowBackground(Color.clear).listRowSeparator(.hidden)
-                        ForEach(daily.filter { $0.station == station }) { parcel in
+                        ForEach(rows) { parcel in
                             CollectedParcelRow(parcel: parcel, openDeletionID: $openDeletionID)
                                 .listRowInsets(EdgeInsets(top: 5, leading: 0, bottom: 5, trailing: 0))
                                 .listRowBackground(Color.clear).listRowSeparator(.hidden)
@@ -1288,11 +1309,12 @@ final class OfficialPickupSession: NSObject, ObservableObject, WKNavigationDeleg
           const freshness = window.__tutuTaobaoFreshness;
           const text = freshness ? freshness.pageText() : (document.body ? document.body.innerText : '');
           const snapshot = (\(reader))(text);
-          const verified = freshness?.verify(snapshot);
+          const counts = {};
+          const verified = freshness?.verify(snapshot, counts);
           return JSON.stringify({query: freshness?.read() ?? {state: 'missing'},
             page: snapshot.diagnostics, parsedState: snapshot.state,
             verifiedState: verified?.state ?? 'missing', message: snapshot.message,
-            products: {names: verified?.parcels.filter(p => p.productTitle).length ?? 0,
+            products: {...counts, names: verified?.parcels.filter(p => p.productTitle).length ?? 0,
               thumbnails: verified?.parcels.filter(p => p.productImageURL).length ?? 0}});
         })()
         """

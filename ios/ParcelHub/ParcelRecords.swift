@@ -39,6 +39,21 @@ struct Parcel: Codable, Identifiable {
 
     var displayTitle: String { productTitle ?? title }
 
+    func matchesSearch(_ query: String, stationAlias: String = "", providerName: String = "") -> Bool {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if term.isEmpty { return true }
+        let fields = [title, productTitle ?? "", note ?? "", station, stationAlias, carrier, providerName]
+        if fields.contains(where: { $0.localizedCaseInsensitiveContains(term) }) { return true }
+        // 只在搜索时忽略号码中的空格和横线；不改变显示、复制或去重时使用的原始号码。
+        func compact(_ value: String) -> String {
+            ParcelIdentity.text(value).filter { !"-‐‑‒–—−".contains($0) }
+        }
+        let number = compact(term)
+        guard !number.isEmpty else { return false }
+        return compact(pickupCode).contains(number) || compact(trackingNumber).contains(number)
+            || pickupCredentials.contains { $0.isCurrent && compact($0.pickupCode).contains(number) }
+    }
+
     var isCollected: Bool { collectedAt != nil }
     var hasSMS: Bool { !(smsOriginal ?? "").isEmpty }
     var pickupCredentials: [ParcelCredential] {

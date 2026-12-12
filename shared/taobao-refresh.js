@@ -99,15 +99,25 @@
     return cards;
   }
 
-  function cardProducts(card, parcel, number) {
+  function responsiveImage(srcset) {
+    // 淘宝图片组件可能先设置 srcset，src 仍是占位图。仅接受同一商品图的不同尺寸。
+    if (!srcset) return;
+    const urls = srcset.split(/,\s+/).map(item => productImage(item.trim().split(/\s+/)[0]));
+    if (urls.some(url => !url)) return;
+    const original = uniqueValue(urls.map(url => url.replace(/(\.(?:jpe?g|png|webp|avif))_.+$/i, '$1')));
+    if (original) return urls[0];
+  }
+
+  function cardProducts(card, parcel, number, responseImage) {
     const text = card.innerText || '';
-    if (!parcel.pickupCode || !text.includes(parcel.pickupCode)) return {};
+    const rows = text.split(/\r?\n/).map(line => line.trim());
+    if (!parcel.pickupCode || !rows.some(line => line.replace(/^取件码\s*[:：]?\s*/, '') === parcel.pickupCode)) return;
     // 查找与运单和取件码对应的卡片内部图片，不读取推荐列表或详情弹窗。
     const images = [...card.querySelectorAll('img')].filter(image => image.getClientRects().length
       && !image.closest('[hidden], [aria-hidden="true"]'));
     const thumbnails = images.map(element => ({
       url: productImage(element.currentSrc) || productImage(element.getAttribute('src'))
-        || productImage(element.getAttribute('data-src')),
+        || productImage(element.getAttribute('data-src')) || responsiveImage(element.getAttribute('srcset')),
       alt: element.getAttribute('alt')
     }));
     const image = uniqueValue(thumbnails.map(thumbnail => thumbnail.url));
@@ -117,34 +127,47 @@
       .flatMap(line => line.innerText?.split(/\r?\n/) ?? []);
     if (image) descriptions.push(...thumbnails.filter(thumbnail => thumbnail.url === image && !/^(?:商品|宝贝)?(?:图片|图|缩略图)$/.test(thumbnail.alt ?? ''))
       .map(thumbnail => thumbnail.alt));
-    const labels = text.split(/\r?\n/).filter(line => nameLabel.test(line.trim()));
+    const labels = rows.filter(line => nameLabel.test(line));
     const lines = [...descriptions.map(text => ({text, description: true})), ...labels.map(text => ({text}))];
-    return {image, title: productName(lines, number, image)};
+    const waiting = !image && !responseImage && images.some(element => element.complete === false
+      || (element.naturalWidth === 2 && element.naturalHeight === 2));
+    return {image, title: productName(lines, number, image || responseImage), waiting};
   }
 
-  function attachProducts(snapshot) {
+  function attachProducts(snapshot, counts) {
     if (snapshot.state !== 'ready' || !snapshot.parcels.length) return snapshot;
     const cards = visibleCards();
+    if (counts) Object.assign(counts, {cardMatches: 0, responseMatches: 0, waitingForImage: 0});
     if (!cards.size && !products.size) return snapshot;
     const numbers = snapshot.parcels.map(parcel => parcel.trackingNumber.toUpperCase());
-    let enriched = false;
+    let enriched = false, waiting = false;
     const parcels = snapshot.parcels.map((parcel, index) => {
       const number = numbers[index];
       if (numbers.indexOf(number) !== numbers.lastIndexOf(number)) return parcel;
       const card = cards.get(number);
-      const visible = card ? cardProducts(card, parcel, number) : {};
       const response = products.get(number);
-      const title = visible.title ?? response?.title;
-      const image = visible.image ?? response?.image;
+      const visible = card && cardProducts(card, parcel, number, response?.image);
+      if (counts) {
+        if (visible) counts.cardMatches++;
+        if (response) counts.responseMatches++;
+        if (visible?.waiting) counts.waitingForImage++;
+      }
+      if (visible?.waiting) waiting = true;
+      const title = visible?.title ?? response?.title;
+      const image = visible?.image ?? response?.image;
       if (!title && !image) return parcel;
       enriched = true;
       return {...parcel, ...(title ? {productTitle: Array.from(title).slice(0, 180).join('')} : {}),
         ...(image ? {productImageURL: image} : {})};
     });
+    // 现有读取每 750ms 复查一次。只在首轮遇到加载中的图时多等一次，不重新请求淘宝。
+    if (waiting && Date.now() - completedAt < 1250) {
+      return {state: 'loading', message: '正在读取…', parcels: [], expectedCount: null, readAt: snapshot.readAt};
+    }
     return enriched ? {...snapshot, parcels} : snapshot;
   }
 
-  function verify(snapshot) {
+  function verify(snapshot, counts) {
     if (snapshot.state === 'login_required') return snapshot;
     discardPageSnapshot();
     const query = read();
@@ -165,7 +188,7 @@
     // 成功状态只代表 MTOP 传输成功；未知业务响应不能为旧 DOM 或空页背书。
     const confirmedEmpty = count === 0 || query.manifest?.legacyEmpty === true;
     if (query.state === 'ready' && knownManifest && !snapshot.retryable && !countMismatch
-        && (snapshot.state !== 'filtered_empty' || confirmedEmpty)) return attachProducts(snapshot);
+        && (snapshot.state !== 'filtered_empty' || confirmedEmpty)) return attachProducts(snapshot, counts);
     const state = query.state === 'login_required' ? 'login_required'
       : ['error', 'other_tab'].includes(query.state)
         || (query.state === 'ready' && !knownManifest) ? 'error' : 'loading';

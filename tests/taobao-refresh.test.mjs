@@ -592,11 +592,106 @@ test('明确空接口仍转交登录或验证错误，后续新请求会撤销�
   assert.equal(verify(parsePage(staleCard)).state, 'error');
 });
 
-test('执行原生 readPending 的真实脚本，旧快照不阻塞空清单，也不覆盖新到包裹', async () => {
+async function nativeReaderScript(methodName = 'readPending') {
   const swift = await readFile(new URL('../ios/ParcelHub/ContentView.swift', import.meta.url), 'utf8');
-  const method = swift.slice(swift.indexOf('    func readPending()'), swift.indexOf('    func copyDiagnostics()'));
-  const script = method.match(/let script = """([\s\S]*?)"""/)[1]
+  const method = swift.split('    func ' + methodName + '() {')[1].split('\n    func ')[0];
+  return method.match(/let script = """([\s\S]*?)"""/)[1]
     .replace('\\(reader)', await readFile(new URL('../shared/cainiao-reader.js', import.meta.url), 'utf8'));
+}
+
+async function productPage() {
+  const script = await nativeReaderScript();
+  const visible = {getClientRects: () => [1], closest: () => null};
+  const url = 'https://img.alicdn.com/bao/uploaded/i2/123456789/O1CN0product.jpg';
+  const attrs = {src: 'https://gw.alicdn.com/imgextra/i4/placeholder.png'};
+  const photo = {...visible, complete: false, getAttribute: key => attrs[key] ?? null};
+  const row = {...visible, id: 'package-TESTZTO00001', innerText: '取件码：01-2-0003\n无线机械键盘\n中通 TESTZTO00001',
+    querySelectorAll: selector => selector === 'img' ? [photo] : [{...visible, innerText: '无线机械键盘'}]};
+  const node = {innerText: staleCard, querySelectorAll: () => [row]};
+  const response = emptyManifest();
+  response.data.data.componentList[0].data[0].count = 1;
+  const h = setup(() => Promise.resolve(response), pendingPath, {nodes: {'ice-container': node}});
+  const refresh = async () => {
+    await h.window.lib.mtop.request({api, data: {}});await tick();h.advance(500);
+  };
+  await refresh();
+  return {read: () => JSON.parse(h.evaluate(script)), evaluate: h.evaluate, advance: h.advance, refresh, row, node, photo, attrs, url, response};
+}
+
+test('原生诊断能区分卡片未匹配与图片未就绪，只输出计数', async () => {
+  const p = await productPage();
+  const script = await nativeReaderScript('copyDiagnostics');
+  const report = () => JSON.parse(p.evaluate(script)).products;
+  assert.deepEqual(report(), {cardMatches:1, responseMatches:0, waitingForImage:1, names:0, thumbnails:0});
+  p.attrs.src = p.url;
+  assert.deepEqual(report(), {cardMatches:1, responseMatches:0, waitingForImage:0, names:1, thumbnails:1});
+  assert.doesNotMatch(p.evaluate(script), /无线机械键盘|TESTZTO00001|01-2-0003|测试北门|alicdn|O1CN0product/);
+  p.row.innerText = '01-2-00030';
+  assert.equal(report().cardMatches, 0);
+});
+
+test('原生读取允许图片晚到一轮，srcset 中的同图多分辨率只导入一张', async () => {
+  const p = await productPage();
+  assert.equal(p.read().state, 'loading');
+  p.attrs.srcset = p.url + '_110x110.jpg_.webp 2x, ' + p.url + '_200x200.jpg_.webp 3x';
+  p.advance(750);
+  const result = p.read();
+  assert.equal(result.state, 'ready');
+  assert.equal(result.parcels[0].productTitle, '无线机械键盘');
+  assert.equal(result.parcels[0].productImageURL, p.url + '_110x110.jpg_.webp');
+  assert.equal(result.parcels[0].pickupCode, '01-2-0003');
+  const merged = mergeOfficialSnapshot({version: 1, customProviders: [], parcels: []}, result);
+  assert.equal(filterParcels(merged, [], {search:'机械键盘'}).length, 1);
+  p.attrs.srcset = p.url + ' 2x, https://img.alicdn.com/i2/123456789/different.jpg 3x';
+  assert.equal(p.read().parcels[0].productImageURL, undefined);
+});
+
+test('图片一直未加载也按时返回清单，下一次查询失败不能借用上轮商品', async () => {
+  const p = await productPage();
+  p.row.innerText += '\n商品名：键盘';
+  assert.equal(p.read().state, 'loading');
+  p.advance(750);
+  assert.equal(p.read().state, 'ready');
+  assert.equal(p.read().parcels[0].productTitle, '键盘');
+  assert.equal(p.read().parcels[0].productImageURL, undefined);
+  p.response.ret = ['FAIL_SYS_SERVICE_FAULT'];
+  await p.refresh();
+  assert.equal(p.read().state, 'error');
+  assert.deepEqual(p.read().parcels, []);
+});
+
+test('运单相同但取件码仅前缀相同时不借用商品，取件码相近的两件按各自运单补齐', async () => {
+  const p = await productPage();
+  p.attrs.src = p.url;
+  p.row.innerText = p.row.innerText.replace('01-2-0003', '01-2-00030');
+  assert.equal(p.read().parcels[0].productTitle, undefined);
+  assert.equal(p.read().parcels[0].productImageURL, undefined);
+  p.row.innerText = p.row.innerText.replace('01-2-00030', '01-2-0003');
+  const other = {...p.row, id:'package-TESTZTO00002', innerText:'01-2-00030\n商品名：鼠标\n中通 TESTZTO00002',
+    querySelectorAll: () => []};
+  p.node.querySelectorAll = () => [other, p.row];
+  p.node.innerText = staleCard.replace('（1）','（2）').replace('还有包裹未显示', other.innerText + '\n还有包裹未显示');
+  p.response.data.data.componentList[0].data[0].count = 2;
+  await p.refresh();
+  const {parcels} = p.read();
+  assert.deepEqual(parcels.map(row => row.productTitle), ['无线机械键盘', '鼠标']);
+  assert.deepEqual(parcels.map(row => row.productImageURL), [p.url, undefined]);
+});
+
+test('本轮响应有商品图而页面仅有商品描述时可以互补，不必等待图片下载', async () => {
+  const p = await productPage();
+  p.response.data.data.componentList[1].data.stationGroupList = [{stationGroup:[
+    {componentCode:'packageList', data:{packageList:[{waybillNo:'TESTZTO00001', picUrl:p.url}]}}
+  ]}];
+  await p.refresh();
+  const result = p.read();
+  assert.equal(result.state, 'ready');
+  assert.equal(result.parcels[0].productImageURL, p.url);
+  assert.equal(result.parcels[0].productTitle, '无线机械键盘');
+});
+
+test('执行原生 readPending 的真实脚本，旧快照不阻塞空清单，也不覆盖新到包裹', async () => {
+  const script = await nativeReaderScript();
   const page = {bodyText: staleCard, nodes: {'ice-container': {innerText: '待取件\n未查到100****0000的包裹\n加载中'}}};
   let response = emptyManifest();
   const h = setup(() => Promise.resolve(response), pendingPath, page);

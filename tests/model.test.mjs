@@ -6,6 +6,23 @@ import { demoState, addParcel, addTracking, filterWatching, toggleCollected, fil
 const catalog = JSON.parse(await readFile(new URL('../shared/catalog.json', import.meta.url), 'utf8'));
 const draft = { title: '真实手动记录', station: '测试取件点', providerID: 'fcbox', pickupCode: '000012', carrier: '顺丰', trackingNumber: 'SF00001' };
 
+test('待取和已取都能用连续数字、全角字符、当前备用码搜索，不拼接字段或匹配过期凭证', () => {
+  const parcel = {...draft, id:'test', pickupCode:'01-2-0003', trackingNumber:'SF12345678',
+    productTitle:'无线键盘', note:'送给家人', credentials:[
+      {source:'sms', pickupCode:'008 426', isCurrent:true},
+      {source:'sms', pickupCode:'88-8-8899', isCurrent:false}
+    ]};
+  const state = {parcels:[parcel], stationPreferences:{[draft.station]:{alias:'东门'}}};
+  for (const collected of [false, true]) {
+    parcel.collectedAt = collected ? '2026-12-11T10:00:00Z' : null;
+    const match = search => filterParcels(state, catalog, {collected, search}).length;
+    for (const term of ['  0120003 ', '０１－２－０００３', 'sf 1234-5678', '008426', '８ ４２６', '键盘', '家人', '东门', '  ']) {
+      assert.equal(match(term), 1, term);
+    }
+    for (const term of ['8888899', '0003SF', '0120004', '——']) assert.equal(match(term), 0, term);
+  }
+});
+
 test('取件码保留前导零；添加真实记录不会改变演示标记', () => {
   const initial = demoState(), next = addParcel(initial, draft, catalog);
   assert.equal(next.parcels[0].pickupCode, '000012');

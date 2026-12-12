@@ -97,6 +97,8 @@ button:active,a:active,[role="button"]:active{transform:scale(.97);opacity:.72}
 .parcel-note{display:block;width:100%;padding:8px 0 0;background:none;border:0;text-align:left;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
 .station-name-button{display:flex;align-items:center;gap:6px;padding:0;background:none;border:0;color:inherit;font:inherit;text-align:left;min-height:44px}
 .station-name-button small{font-size:12px;color:var(--muted)}
+.station-badge{display:inline-block;flex:none;border-radius:99px;padding:3px 7px;font-size:12px;line-height:1.25;font-weight:600;font-variant-numeric:tabular-nums;color:var(--blue);background:var(--soft)}
+.history-day h4{display:flex;align-items:center;gap:6px}.history-day h4 [data-user-content]{overflow-wrap:anywhere}
 .station-heading{min-width:0}.station-name-button span{overflow-wrap:anywhere}
 .large-text .station-heading{font-size:24px}.large-text .parcel-info h3{font-size:18px}
 .large-text .code-row strong{font-size:clamp(22px,16cqi,34px);white-space:normal;overflow-wrap:anywhere}

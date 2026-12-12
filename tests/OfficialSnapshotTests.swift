@@ -75,6 +75,17 @@ struct OfficialSnapshotTests {
         let refreshedGoods = try OfficialSnapshotMerge.applying(snapshot, to: [persistedGoods], now: now)
         precondition(refreshedGoods[0].displayTitle == "无线机械键盘")
         precondition(refreshedGoods[0].productImageURL == productSnapshot.parcels[0].productImageURL)
+        var searchable = refreshedGoods[0]
+        searchable.attach(ParcelCredential(providerID: "sms", station: row.station, pickupCode: "008 426",
+                                            source: "sms", isCurrent: true, lastSeenAt: now))
+        searchable.attach(ParcelCredential(providerID: "other", station: row.station, pickupCode: "88-8-8899",
+                                            source: "manual", isCurrent: false, lastSeenAt: now))
+        for term in ["01020003", "０１－０２－０００３", " test 000-01 ", "008426", "键盘", "取件袋", "东门", "  "] {
+            precondition(searchable.matchesSearch(term, stationAlias: "东门"), term)
+        }
+        for term in ["8888899", "0003TEST", "01020004", "——"] {
+            precondition(!searchable.matchesSearch(term), term)
+        }
         var watched = Parcel(id: UUID(), title: "单号导入测试", providerID: "manual", station: "", pickupCode: "", carrier: row.carrier,
                              trackingNumber: row.trackingNumber, addedAt: now, isDemo: false, source: "tracking")
         watched.awaitingArrival = true

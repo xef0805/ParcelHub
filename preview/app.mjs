@@ -1,4 +1,4 @@
-import { STORAGE_KEY, addParcel, filterWatching, toggleCollected, filterParcels, validateSavedState, mergeOfficialSnapshot, credentialProviders, reorderProvider, arrivalLabel, deleteCollected, pickupCredentials, groupCollected, bindStationCredential, boundStationProvider } from './model.mjs';
+import { STORAGE_KEY, addParcel, filterWatching, toggleCollected, filterParcels, matchesSearch, validateSavedState, mergeOfficialSnapshot, credentialProviders, reorderProvider, arrivalLabel, deleteCollected, pickupCredentials, groupCollected, bindStationCredential, boundStationProvider } from './model.mjs';
 import {stationName, sortedStations, saveStationPreference, saveParcelNote, parcelAction, undoParcelAction, syncAge} from './experience.mjs';
 import { displayPreferences, localizeDOM } from './i18n.mjs';
 import { ModalNavigation } from './modal-navigation.mjs';
@@ -99,6 +99,12 @@ function smsEntry(station){
   if(rows.length===1){smsView(rows[0].id);return;}
   open(`${heading('短信身份码')}<div class="binding-choices">${rows.length?rows.map(p=>`<button class="provider-tile" data-sms="${esc(p.id)}"><span class="detail"><strong data-user-content>${esc(parcelTitle(p))}</strong><small>${esc(p.station)} · ${esc(p.pickupCode)}</small></span><span>›</span></button>`).join(''):'<p class="hint">暂无待取短信，历史短信可在已取记录查看。</p>'}</div>`);
 }
+function stationCount(count) {
+  if (count < 2) return '';
+  const label = displayPreferences(state).language === 'en' ? english['%lld 件'] : '%lld 件';
+  return `<span class="station-badge" aria-label="${esc(label.replace('%lld', count))}">${count}</span>`;
+}
+
 function render() {
   const records = {...state, parcels:state.parcels.filter(p => !p.isDemo)};
   const pending = filterParcels(records, providers());
@@ -108,11 +114,16 @@ function render() {
   const visible = filterParcels(records, providers(), {search:$('#search').value});
   const stations = sortedStations(state,visible.map(p => p.station));
   const stationLabel=station=>{const bound=boundStationProvider(state,station,providers());return !bound?'选择身份码':bound.id==='sms'?'短信身份码':bound.name+'身份码';};
-  $('#parcel-list').innerHTML = visible.length ? stations.map(station => `<section class="station-group"><div class="station-tools"><h3 class="station-heading"><button class="station-name-button" data-station-menu="${esc(station)}"><span data-user-content>${state.stationPreferences?.[station]?.pinned?"⌖ ":""}${esc(stationName(state,station))}</span><small>⌄</small></button></h3><button class="text-button" data-station="${esc(station)}">${esc(stationLabel(station))}</button></div>${visible.filter(p => p.station === station).map(card).join('')}</section>`).join('') : '<div class="empty"><strong>暂无待取包裹</strong>短信通知可点击“手动导入包裹”<br>已取历史已移至“我的”</div>';
+  $('#parcel-list').innerHTML = visible.length ? stations.map(station => {
+    const rows = visible.filter(p => p.station === station);
+    return `<section class="station-group"><div class="station-tools"><h3 class="station-heading"><button class="station-name-button" data-station-menu="${esc(station)}"><span data-user-content>${state.stationPreferences?.[station]?.pinned?"⌖ ":""}${esc(stationName(state,station))}</span>${stationCount(rows.length)}<small>⌄</small></button></h3><button class="text-button" data-station="${esc(station)}">${esc(stationLabel(station))}</button></div>${rows.map(card).join('')}</section>`;
+  }).join('') : $('#search').value.trim() ? '<div class="empty">没有匹配的记录</div>'
+    : '<div class="empty"><strong>暂无待取包裹</strong>短信通知可点击“手动导入包裹”<br>已取历史已移至“我的”</div>';
   const collected = filterParcels(records, providers(), {collected:true, search:$('#history-search').value});
   $('#collected-count').textContent = filterParcels(records, providers(), {collected:true}).length;
-  $('#collected-list').innerHTML = collected.length ? groupCollected(collected).map(group=>`<section class="history-day"><h3>${esc(group.day)}</h3>${group.stations.map(place=>`<section class="station-group"><h4 data-user-content>${esc(stationName(state,place.station))}</h4>${place.parcels.map(card).join('')}</section>`).join('')}</section>`).join('') : '<div class="empty">暂无已取记录</div>';
-  const watching=filterWatching(records).filter(p=>!$('#search').value.trim()||[p.title,p.carrier,p.trackingNumber].join(' ').toLowerCase().includes($('#search').value.trim().toLowerCase()));
+  $('#collected-list').innerHTML = collected.length ? groupCollected(collected).map(group=>`<section class="history-day"><h3>${esc(group.day)}</h3>${group.stations.map(place=>`<section class="station-group"><h4><span data-user-content>${esc(stationName(state,place.station))}</span>${stationCount(place.parcels.length)}</h4>${place.parcels.map(card).join('')}</section>`).join('')}</section>`).join('')
+    : $('#history-search').value.trim() ? '<div class="empty">没有匹配的记录</div>' : '<div class="empty">暂无已取记录</div>';
+  const watching=filterWatching(records).filter(p => matchesSearch(p, $('#search').value));
   $('#watching-panel').hidden=!watching.length;
   $('#watching-count').textContent=watching.length;
   $('#watching-list').innerHTML=watching.map(p=>`<article class="parcel-card tracking-card"><div class="tracking-head"><div><h3 data-user-content>${esc(parcelTitle(p))}</h3><div class="tracking-line"><span data-user-content>${esc(p.trackingNumber)}</span><button class="copy-tracking" data-copy-tracking="${esc(p.id)}" aria-label="复制运单号">${copyIcon}</button></div></div><span>待确认</span></div><div class="tracking-actions"><button class="text-button" data-complete-tracking="${esc(p.id)}">补充取件短信</button></div></article>`).join('');
